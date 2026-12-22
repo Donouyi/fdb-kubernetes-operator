@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2022 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -34,12 +34,10 @@ var _ = Describe("DatabaseConfiguration", func() {
 				StorageEngine:  StorageEngineSSD,
 				RedundancyMode: RedundancyModeTriple,
 				UsableRegions:  1,
-				RoleCounts: RoleCounts{
-					Logs:      3,
-					Storage:   3,
-					Proxies:   3,
-					Resolvers: 1,
-				},
+				Logs:           3,
+				Storage:        3,
+				Proxies:        3,
+				Resolvers:      1,
 				Regions: []Region{
 					{
 						DataCenters: []DataCenter{
@@ -83,12 +81,10 @@ var _ = Describe("DatabaseConfiguration", func() {
 				StorageEngine:  StorageEngineSSD,
 				RedundancyMode: RedundancyModeTriple,
 				UsableRegions:  1,
-				RoleCounts: RoleCounts{
-					Logs:      3,
-					Storage:   3,
-					Proxies:   3,
-					Resolvers: 1,
-				},
+				Logs:           3,
+				Storage:        3,
+				Proxies:        3,
+				Resolvers:      1,
 				Regions: []Region{
 					{
 						DataCenters: []DataCenter{
@@ -205,6 +201,42 @@ var _ = Describe("DatabaseConfiguration", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(counts.Log).To(BeNumerically("==", 6)) // 4 required + 2 additional
 				Expect(counts.Storage).To(BeNumerically("==", 5))
+			})
+		})
+	})
+
+	When("a three_data_hall_fallback cluster with the default values is provided", func() {
+		var cluster *FoundationDBCluster
+
+		BeforeEach(func() {
+			cluster = &FoundationDBCluster{
+				Spec: FoundationDBClusterSpec{
+					Version:  "7.1.33",
+					DataHall: "az1",
+					ProcessCounts: ProcessCounts{
+						Stateless: -1,
+					},
+					DatabaseConfiguration: DatabaseConfiguration{
+						StorageEngine:  StorageEngineSSD,
+						RedundancyMode: RedundancyModeThreeDataHallFallback,
+						UsableRegions:  1,
+					},
+				},
+			}
+		})
+
+		When("getting the default process counts", func() {
+			var err error
+			var counts ProcessCounts
+
+			BeforeEach(func() {
+				counts, err = cluster.GetProcessCountsWithDefaults()
+			})
+
+			It("It should calculate the default process counts", func() {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(counts.Log).To(BeNumerically("==", 5))     // 4 required + 1 additional
+				Expect(counts.Storage).To(BeNumerically("==", 3)) // 2*FaultTolerance+1
 			})
 		})
 	})

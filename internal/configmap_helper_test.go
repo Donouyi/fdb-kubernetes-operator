@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -29,7 +29,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 var _ = Describe("configmap_helper", func() {
@@ -89,6 +88,26 @@ var _ = Describe("configmap_helper", func() {
 					configMap.Data[fdbv1beta2.RunningVersionKey],
 				).To(Equal(fdbv1beta2.Versions.Default.String()))
 				Expect(configMap.Data[fdbv1beta2.SidecarConfKey]).To(Equal(""))
+			})
+		})
+
+		When("the main container image is pinned", func() {
+			BeforeEach(func() {
+				cluster.Spec.ImageType = new(fdbv1beta2.ImageTypeUnified)
+				cluster.Status.ImageTypes = []fdbv1beta2.ImageType{fdbv1beta2.ImageTypeUnified}
+				cluster.Spec.MainContainer.MonitorVersion = new(cluster.Spec.Version)
+			})
+
+			It("should add the version file for the shared binary launcher", func() {
+				Expect(
+					configMap.Data,
+				).To(HaveKeyWithValue(fdbv1beta2.SharedBinaryVersionKey, "0.0.0"))
+			})
+		})
+
+		When("the main container image is not pinned", func() {
+			It("should not add the version file for the shared binary launcher", func() {
+				Expect(configMap.Data).NotTo(HaveKey(fdbv1beta2.SharedBinaryVersionKey))
 			})
 		})
 
@@ -363,10 +382,8 @@ var _ = Describe("configmap_helper", func() {
 		Context("with a custom label", func() {
 			BeforeEach(func() {
 				cluster.Spec.ConfigMap = &corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{
-						Labels: map[string]string{
-							"fdb-label": "value1",
-						},
+					Labels: map[string]string{
+						"fdb-label": "value1",
 					},
 				}
 			})
@@ -382,10 +399,8 @@ var _ = Describe("configmap_helper", func() {
 		Context("with a custom annotation", func() {
 			BeforeEach(func() {
 				cluster.Spec.ConfigMap = &corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{
-						Annotations: map[string]string{
-							"fdb-annotation": "value1",
-						},
+					Annotations: map[string]string{
+						"fdb-annotation": "value1",
 					},
 				}
 			})

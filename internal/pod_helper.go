@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,10 +25,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
+	"slices"
 	"strconv"
-
-	"k8s.io/utils/ptr"
 
 	monitorapi "github.com/apple/foundationdb/fdbkubernetesmonitor/api"
 
@@ -102,12 +102,112 @@ func GetPodSpecHash(
 		}
 	}
 
+	// If the main container image is pinned, the settings that depend on the FDB version are not part of the hash. The
+	// sidecar image changes with every FDB version change and is updated in-place by the updateSidecarVersions
+	// reconciler. Whether the Pod is able to always start the binary of the sidecar is checked separately, see
+	// PodHasDesiredSpec.
+	if cluster.UsePinnedMainContainerImage() {
+		spec = withoutVersionDependentSettings(spec)
+	}
+
 	return GetJSONHash(spec)
+}
+
+// PodHasDesiredSpec returns true if the last applied spec hash of the Pod matches the provided hash of the desired spec.
+// If the main container image is pinned, the Pod must also be able to start the binary of the sidecar, if the desired
+// spec requires it. A Pod that is able to do this is also valid if the desired spec doesn't require it.
+func PodHasDesiredSpec(
+	cluster *fdbv1beta2.FoundationDBCluster,
+	pod *corev1.Pod,
+	specHash string,
+) bool {
+	if pod.Annotations[fdbv1beta2.LastSpecKey] != specHash {
+		return false
+	}
+
+	if UseSharedBinaryLauncher(cluster) && !PodUsesSharedBinaryLauncher(pod) {
+		return false
+	}
+
+	return true
+}
+
+// GetSpecDifferenceReason returns a message that describes why the Pod doesn't have the desired spec. This method should
+// only be used if PodHasDesiredSpec returned false for the Pod.
+func GetSpecDifferenceReason(pod *corev1.Pod, specHash string) string {
+	currentSpecHash := pod.Annotations[fdbv1beta2.LastSpecKey]
+	if currentSpecHash != specHash {
+		return fmt.Sprintf("specHash has changed from %s to %s", currentSpecHash, specHash)
+	}
+
+	return "the Pod doesn't start the binary of the sidecar but the main container image is pinned, the specHash is " +
+		"unchanged: " + specHash
+}
+
+// GetFullPodSpecHash builds the hash of the expected spec for a pod, including the sidecar image. This is the hash
+// that was used for all clusters before the main container image could be pinned.
+func GetFullPodSpecHash(
+	cluster *fdbv1beta2.FoundationDBCluster,
+	processGroup *fdbv1beta2.ProcessGroupStatus,
+) (string, error) {
+	spec, err := GetPodSpec(cluster, processGroup)
+	if err != nil {
+		return "", err
+	}
+
+	return GetJSONHash(spec)
+}
+
+// withoutVersionDependentSettings returns a copy of the provided spec without the settings that are changed
+// depending on the FDB version if the main container image is pinned. These are the image of the sidecar container,
+// the settings to always start the binary that was staged by the sidecar and the main container version of the sidecar.
+func withoutVersionDependentSettings(spec *corev1.PodSpec) *corev1.PodSpec {
+	result := spec.DeepCopy()
+	for idx := range result.Containers {
+		switch result.Containers[idx].Name {
+		case fdbv1beta2.SidecarContainerName:
+			result.Containers[idx].Image = ""
+			result.Containers[idx].Args = removeFlagWithValue(
+				result.Containers[idx].Args,
+				mainContainerVersionFlag,
+			)
+		case fdbv1beta2.MainContainerName:
+			result.Containers[idx].Args = removeFlagWithValue(
+				result.Containers[idx].Args,
+				versionFileFlag,
+			)
+		}
+	}
+
+	for idx := range result.Volumes {
+		if result.Volumes[idx].ConfigMap == nil {
+			continue
+		}
+
+		result.Volumes[idx].ConfigMap.Items = slices.DeleteFunc(
+			slices.Clone(result.Volumes[idx].ConfigMap.Items),
+			func(item corev1.KeyToPath) bool {
+				return item.Key == fdbv1beta2.SharedBinaryVersionKey
+			},
+		)
+	}
+
+	return result
+}
+
+// removeFlagWithValue returns the args without the provided flag and its value.
+func removeFlagWithValue(args []string, flag string) []string {
+	idx := slices.Index(args, flag)
+	if idx < 0 || idx+1 >= len(args) {
+		return args
+	}
+
+	return slices.Concat(args[:idx], args[idx+2:])
 }
 
 // GetJSONHash serializes an object to JSON and takes a hash of the resulting
 // JSON.
-func GetJSONHash(object interface{}) (string, error) {
+func GetJSONHash(object any) (string, error) {
 	hash := sha256.New()
 	encoder := json.NewEncoder(hash)
 	err := encoder.Encode(object)
@@ -118,6 +218,38 @@ func GetJSONHash(object interface{}) (string, error) {
 	return hex.EncodeToString(specHash), nil
 }
 
+// PodGenerationHashLength is the number of hex characters returned by
+// GetPodGenerationHash — fits under Kubernetes' 63-char label value limit
+// while giving 64 bits of entropy.
+const PodGenerationHashLength = 16
+
+// GetPodGenerationHash returns a class-scoped hash of the rendered PodSpec,
+// truncated to PodGenerationHashLength hex characters for direct use as a
+// Kubernetes label value. The spec is rendered with a sentinel
+// ProcessGroupID so every pod of the same class produces the same hash;
+// any field that flows into GetPodSpec contributes automatically. The hash
+// is computed from the same source LastSpecKey uses to drive pod
+// replacement, so it rotates exactly when the rendered PodSpec for the
+// class changes. See PodTemplateGenerationLabel for the consumer.
+func GetPodGenerationHash(
+	cluster *fdbv1beta2.FoundationDBCluster,
+	processClass fdbv1beta2.ProcessClass,
+) (string, error) {
+	canonical := &fdbv1beta2.ProcessGroupStatus{
+		ProcessClass:   processClass,
+		ProcessGroupID: fdbv1beta2.ProcessGroupID(string(processClass) + "-generation"),
+	}
+	spec, err := GetPodSpec(cluster, canonical)
+	if err != nil {
+		return "", err
+	}
+	hash, err := GetJSONHash(spec)
+	if err != nil {
+		return "", err
+	}
+	return hash[:PodGenerationHashLength], nil
+}
+
 // GetPodLabels creates the labels that we will apply to a Pod
 func GetPodLabels(
 	cluster *fdbv1beta2.FoundationDBCluster,
@@ -126,9 +258,7 @@ func GetPodLabels(
 ) map[string]string {
 	labels := map[string]string{}
 
-	for key, value := range cluster.GetMatchLabels() {
-		labels[key] = value
-	}
+	maps.Copy(labels, cluster.GetMatchLabels())
 
 	if processClass != "" {
 		for _, label := range cluster.GetProcessClassLabels() {
@@ -153,9 +283,7 @@ func GetPodMatchLabels(
 ) map[string]string {
 	labels := map[string]string{}
 
-	for key, value := range cluster.GetMatchLabels() {
-		labels[key] = value
-	}
+	maps.Copy(labels, cluster.GetMatchLabels())
 
 	if processClass != "" {
 		labels[cluster.GetProcessClassLabel()] = string(processClass)
@@ -178,7 +306,7 @@ func BuildOwnerReference(
 		Kind:       ownerType.Kind,
 		Name:       ownerMetadata.Name,
 		UID:        ownerMetadata.UID,
-		Controller: ptr.To(true),
+		Controller: new(true),
 	}}
 }
 
@@ -188,7 +316,7 @@ func GetSinglePodListOptions(
 	processGroupID fdbv1beta2.ProcessGroupID,
 ) []client.ListOption {
 	return []client.ListOption{
-		client.InNamespace(cluster.ObjectMeta.Namespace),
+		client.InNamespace(cluster.Namespace),
 		client.MatchingLabels(GetPodMatchLabels(cluster, "", string(processGroupID))),
 	}
 }
@@ -200,7 +328,7 @@ func GetPodListOptions(
 	id string,
 ) []client.ListOption {
 	return []client.ListOption{
-		client.InNamespace(cluster.ObjectMeta.Namespace),
+		client.InNamespace(cluster.Namespace),
 		client.MatchingLabels(GetPodMatchLabels(cluster, processClass, id)),
 	}
 }
@@ -255,7 +383,7 @@ func GetPublicIPSource(pod *corev1.Pod) (fdbv1beta2.PublicIPSource, error) {
 		return "", fmt.Errorf("failed to fetch public IP source from nil Pod")
 	}
 
-	source := pod.ObjectMeta.Annotations[fdbv1beta2.PublicIPSourceAnnotation]
+	source := pod.Annotations[fdbv1beta2.PublicIPSourceAnnotation]
 	if source == "" {
 		return fdbv1beta2.PublicIPSourcePod, nil
 	}
@@ -335,7 +463,7 @@ func GetIPFamily(pod *corev1.Pod) (int, error) {
 		return fdbv1beta2.PodIPFamilyUnset, fmt.Errorf("failed to fetch IP family from nil Pod")
 	}
 
-	ipFamilyValue, ok := pod.ObjectMeta.Annotations[fdbv1beta2.IPFamilyAnnotation]
+	ipFamilyValue, ok := pod.Annotations[fdbv1beta2.IPFamilyAnnotation]
 	if ipFamilyValue != "" && ok {
 		return parseIPFamily(ipFamilyValue)
 	}
@@ -349,10 +477,8 @@ func GetIPFamily(pod *corev1.Pod) (int, error) {
 func PodHasSidecarTLS(pod *corev1.Pod) bool {
 	for _, container := range pod.Spec.Containers {
 		if container.Name == fdbv1beta2.SidecarContainerName {
-			for _, arg := range container.Args {
-				if arg == "--tls" {
-					return true
-				}
+			if slices.Contains(container.Args, "--tls") {
+				return true
 			}
 		}
 	}
@@ -387,10 +513,10 @@ func podMetadataCorrect(desiredMetadata metav1.ObjectMeta, pod *corev1.Pod) (boo
 	}
 
 	// Ignore the fdbv1beta2.LastSpecKey, this value will be updated by replacing or recreating pods.
-	desiredMetadata.Annotations[fdbv1beta2.LastSpecKey] = pod.ObjectMeta.Annotations[fdbv1beta2.LastSpecKey]
+	desiredMetadata.Annotations[fdbv1beta2.LastSpecKey] = pod.Annotations[fdbv1beta2.LastSpecKey]
 	// Don't change the annotation for the image type, this will require a pod update.
 	desiredMetadata.Annotations[fdbv1beta2.ImageTypeAnnotation] = string(
-		GetImageTypeFromAnnotation(pod.ObjectMeta.Annotations),
+		GetImageTypeFromAnnotation(pod.Annotations),
 	)
 	// Don't change the IP family annotation, this will require a pod update.
 	ipFamily, err := GetIPFamily(pod)
@@ -398,6 +524,24 @@ func podMetadataCorrect(desiredMetadata metav1.ObjectMeta, pod *corev1.Pod) (boo
 		return false, err
 	}
 	desiredMetadata.Annotations[fdbv1beta2.IPFamilyAnnotation] = strconv.Itoa(ipFamily)
+
+	// Preserve PodTemplateGenerationLabel on surviving pods. When opted in via
+	// LabelConfig.IncludePodTemplateGenerationLabel, this label participates
+	// in scheduling decisions through TSC matchLabelKeys; rewriting it in
+	// place on a surviving pod would let the scheduler see all surviving pods
+	// as one generation during a rolling update. It rotates only when
+	// updatePods deletes the pod and addPods recreates it with the new spec
+	// — same pattern as fdbv1beta2.LastSpecKey above.
+	if value, ok := pod.Labels[fdbv1beta2.PodTemplateGenerationLabel]; ok {
+		if desiredMetadata.Labels == nil {
+			desiredMetadata.Labels = make(map[string]string)
+		}
+		desiredMetadata.Labels[fdbv1beta2.PodTemplateGenerationLabel] = value
+	} else {
+		// Pod predates the label; don't patch it in place. The label will be
+		// applied naturally on recreation.
+		delete(desiredMetadata.Labels, fdbv1beta2.PodTemplateGenerationLabel)
+	}
 
 	return MetadataCorrect(desiredMetadata, &pod.ObjectMeta), nil
 }

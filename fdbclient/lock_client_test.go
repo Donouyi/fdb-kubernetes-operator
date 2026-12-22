@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021-2026 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -27,21 +27,17 @@ import (
 	"github.com/go-logr/logr"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 )
 
 // newTestCluster returns a minimal FoundationDBCluster with locking explicitly enabled via LockOptions.
 func newTestCluster() *fdbv1beta2.FoundationDBCluster {
 	return &fdbv1beta2.FoundationDBCluster{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-cluster",
-			Namespace: "test-ns",
-		},
+		Name:      "test-cluster",
+		Namespace: "test-ns",
 		Spec: fdbv1beta2.FoundationDBClusterSpec{
 			ProcessGroupIDPrefix: "test-operator",
 			LockOptions: fdbv1beta2.LockOptions{
-				DisableLocks: ptr.To(false),
+				DisableLocks: new(false),
 			},
 		},
 	}

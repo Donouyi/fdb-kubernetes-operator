@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021-2025 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -34,7 +34,6 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	ctrlClient "sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -52,7 +51,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 		cluster = internal.CreateDefaultCluster()
 		deprecationOptions = internal.DeprecationOptions{UseFutureDefaults: false}
 		Expect(internal.NormalizeClusterSpec(cluster, deprecationOptions)).NotTo(HaveOccurred())
-		cluster.Spec.LabelConfig.FilterOnOwnerReferences = ptr.To(false)
+		cluster.Spec.LabelConfig.FilterOnOwnerReferences = new(false)
 	})
 
 	When("checking process groups for replacements", func() {
@@ -81,19 +80,17 @@ var _ = Describe("replace_misconfigured_pods", func() {
 				}
 
 				pod = &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Labels: map[string]string{
-							fdbv1beta2.FDBProcessGroupIDLabel: processGroupName,
-							fdbv1beta2.FDBProcessClassLabel:   string(processGroup.ProcessClass),
-						},
-						Annotations: map[string]string{},
+					Labels: map[string]string{
+						fdbv1beta2.FDBProcessGroupIDLabel: processGroupName,
+						fdbv1beta2.FDBProcessClassLabel:   string(processGroup.ProcessClass),
 					},
+					Annotations: map[string]string{},
 				}
 
 				spec, err := internal.GetPodSpec(cluster, processGroup)
 				Expect(err).NotTo(HaveOccurred())
 
-				pod.ObjectMeta.Annotations[fdbv1beta2.LastSpecKey], err = internal.GetPodSpecHash(
+				pod.Annotations[fdbv1beta2.LastSpecKey], err = internal.GetPodSpecHash(
 					cluster,
 					processGroup,
 					spec,
@@ -150,7 +147,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 
 			When("the public IP source is removed", func() {
 				BeforeEach(func() {
-					pod.ObjectMeta.Annotations = map[string]string{
+					pod.Annotations = map[string]string{
 						fdbv1beta2.PublicIPSourceAnnotation: string(
 							fdbv1beta2.PublicIPSourceService,
 						),
@@ -202,7 +199,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 
 			When("the nodeSelector doesn't match but the PodSpecHash matches", func() {
 				BeforeEach(func() {
-					pod.ObjectMeta.Annotations[fdbv1beta2.LastSpecKey], err = internal.GetPodSpecHash(
+					pod.Annotations[fdbv1beta2.LastSpecKey], err = internal.GetPodSpecHash(
 						cluster,
 						processGroup,
 						nil,
@@ -244,7 +241,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 						spec, err := internal.GetPodSpec(cluster, processGroup)
 						Expect(err).NotTo(HaveOccurred())
 
-						pod.ObjectMeta.Annotations[fdbv1beta2.LastSpecKey], err = internal.GetPodSpecHash(
+						pod.Annotations[fdbv1beta2.LastSpecKey], err = internal.GetPodSpecHash(
 							cluster,
 							processGroup,
 							spec,
@@ -279,7 +276,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 
 			When("PodUpdateStrategyReplacement is set and the PodSpecHash doesn't match", func() {
 				BeforeEach(func() {
-					pod.ObjectMeta.Annotations[fdbv1beta2.LastSpecKey] = "-1"
+					pod.Annotations[fdbv1beta2.LastSpecKey] = "-1"
 					cluster.Spec.AutomationOptions.PodUpdateStrategy = fdbv1beta2.PodUpdateStrategyReplacement
 				})
 
@@ -293,7 +290,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 				"PodUpdateStrategyTransactionReplacement is set and the PodSpecHash doesn't match",
 				func() {
 					BeforeEach(func() {
-						pod.ObjectMeta.Annotations[fdbv1beta2.LastSpecKey] = "-1"
+						pod.Annotations[fdbv1beta2.LastSpecKey] = "-1"
 						cluster.Spec.AutomationOptions.PodUpdateStrategy = fdbv1beta2.PodUpdateStrategyTransactionReplacement
 					})
 
@@ -353,7 +350,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 
 			When("replacement for resource changes is activated", func() {
 				BeforeEach(func() {
-					cluster.Spec.ReplaceInstancesWhenResourcesChange = ptr.To(true)
+					cluster.Spec.ReplaceInstancesWhenResourcesChange = new(true)
 				})
 
 				When("the memory is increased", func() {
@@ -449,7 +446,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 
 			When("replacement for resource changes is deactivated", func() {
 				BeforeEach(func() {
-					cluster.Spec.ReplaceInstancesWhenResourcesChange = ptr.To(false)
+					cluster.Spec.ReplaceInstancesWhenResourcesChange = new(false)
 				})
 
 				When("the memory is increased", func() {
@@ -524,7 +521,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 			When("the securityContext doesn't match", func() {
 				When("the last applied spec hash is different from desired spec hash", func() {
 					BeforeEach(func() {
-						pod.ObjectMeta.Annotations[fdbv1beta2.LastSpecKey] = "banana"
+						pod.Annotations[fdbv1beta2.LastSpecKey] = "banana"
 					})
 
 					When("FSGroup is changed", func() {
@@ -584,7 +581,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 
 					When("the pod ip family is v4", func() {
 						BeforeEach(func() {
-							cluster.Spec.Routing.PodIPFamily = ptr.To(
+							cluster.Spec.Routing.PodIPFamily = new(
 								fdbv1beta2.PodIPFamilyIPv4,
 							)
 						})
@@ -644,7 +641,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 
 					When("the pod ip family is v6", func() {
 						BeforeEach(func() {
-							cluster.Spec.Routing.PodIPFamily = ptr.To(
+							cluster.Spec.Routing.PodIPFamily = new(
 								fdbv1beta2.PodIPFamilyIPv6,
 							)
 						})
@@ -707,7 +704,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 					When("the pod ip family at the pod is nil", func() {
 						When("the pod ip family at cluster level is v4", func() {
 							BeforeEach(func() {
-								cluster.Spec.Routing.PodIPFamily = ptr.To(
+								cluster.Spec.Routing.PodIPFamily = new(
 									fdbv1beta2.PodIPFamilyIPv4,
 								)
 							})
@@ -720,7 +717,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 
 						When("the pod ip family at cluster level is v6", func() {
 							BeforeEach(func() {
-								cluster.Spec.Routing.PodIPFamily = ptr.To(
+								cluster.Spec.Routing.PodIPFamily = new(
 									fdbv1beta2.PodIPFamilyIPv4,
 								)
 							})
@@ -747,7 +744,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 									)
 								}
 
-								pod.ObjectMeta.Annotations[fdbv1beta2.LastSpecKey] = ""
+								pod.Annotations[fdbv1beta2.LastSpecKey] = ""
 							})
 
 							When("the pod ip family at cluster level is nil", func() {
@@ -763,7 +760,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 
 							When("the pod ip family at cluster level is v6", func() {
 								BeforeEach(func() {
-									cluster.Spec.Routing.PodIPFamily = ptr.To(
+									cluster.Spec.Routing.PodIPFamily = new(
 										fdbv1beta2.PodIPFamilyIPv6,
 									)
 								})
@@ -798,7 +795,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 								pod.Annotations[monitorapi.CurrentConfigurationAnnotation] = string(
 									currentConfig,
 								)
-								pod.ObjectMeta.Annotations[fdbv1beta2.LastSpecKey] = ""
+								pod.Annotations[fdbv1beta2.LastSpecKey] = ""
 							})
 
 							When("the pod ip family at cluster level is nil", func() {
@@ -814,7 +811,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 
 							When("the pod ip family at cluster level is v6", func() {
 								BeforeEach(func() {
-									cluster.Spec.Routing.PodIPFamily = ptr.To(
+									cluster.Spec.Routing.PodIPFamily = new(
 										fdbv1beta2.PodIPFamilyIPv6,
 									)
 								})
@@ -842,7 +839,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 									)
 								}
 
-								pod.ObjectMeta.Annotations[fdbv1beta2.LastSpecKey] = ""
+								pod.Annotations[fdbv1beta2.LastSpecKey] = ""
 							})
 
 							When("the pod ip family at cluster level is nil", func() {
@@ -858,7 +855,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 
 							When("the pod ip family at cluster level is v4", func() {
 								BeforeEach(func() {
-									cluster.Spec.Routing.PodIPFamily = ptr.To(
+									cluster.Spec.Routing.PodIPFamily = new(
 										fdbv1beta2.PodIPFamilyIPv4,
 									)
 								})
@@ -893,7 +890,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 								pod.Annotations[monitorapi.CurrentConfigurationAnnotation] = string(
 									currentConfig,
 								)
-								pod.ObjectMeta.Annotations[fdbv1beta2.LastSpecKey] = ""
+								pod.Annotations[fdbv1beta2.LastSpecKey] = ""
 							})
 
 							When("the pod ip family at cluster level is nil", func() {
@@ -909,7 +906,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 
 							When("the pod ip family at cluster level is v4", func() {
 								BeforeEach(func() {
-									cluster.Spec.Routing.PodIPFamily = ptr.To(
+									cluster.Spec.Routing.PodIPFamily = new(
 										fdbv1beta2.PodIPFamilyIPv4,
 									)
 								})
@@ -934,19 +931,17 @@ var _ = Describe("replace_misconfigured_pods", func() {
 				}
 
 				pod = &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Labels: map[string]string{
-							fdbv1beta2.FDBProcessGroupIDLabel: processGroupName,
-							fdbv1beta2.FDBProcessClassLabel:   string(processGroup.ProcessClass),
-						},
-						Annotations: map[string]string{},
+					Labels: map[string]string{
+						fdbv1beta2.FDBProcessGroupIDLabel: processGroupName,
+						fdbv1beta2.FDBProcessClassLabel:   string(processGroup.ProcessClass),
 					},
+					Annotations: map[string]string{},
 				}
 
 				spec, err := internal.GetPodSpec(cluster, processGroup)
 				Expect(err).NotTo(HaveOccurred())
 
-				pod.ObjectMeta.Annotations[fdbv1beta2.LastSpecKey], err = internal.GetPodSpecHash(
+				pod.Annotations[fdbv1beta2.LastSpecKey], err = internal.GetPodSpecHash(
 					cluster,
 					processGroup,
 					spec,
@@ -977,7 +972,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 				"PodUpdateStrategyTransactionReplacement is set and the PodSpecHash doesn't match for transaction",
 				func() {
 					BeforeEach(func() {
-						pod.ObjectMeta.Annotations[fdbv1beta2.LastSpecKey] = "-1"
+						pod.Annotations[fdbv1beta2.LastSpecKey] = "-1"
 						cluster.Spec.AutomationOptions.PodUpdateStrategy = fdbv1beta2.PodUpdateStrategyTransactionReplacement
 					})
 
@@ -1005,7 +1000,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 	When("using MaxConcurrentMisconfiguredReplacements", func() {
 		BeforeEach(func() {
 
-			for i := 0; i < 10; i++ {
+			for i := range 10 {
 				_, id := cluster.GetProcessGroupID(fdbv1beta2.ProcessClassStorage, i)
 				processGroup := &fdbv1beta2.ProcessGroupStatus{
 					ProcessClass:   fdbv1beta2.ProcessClassStorage,
@@ -1026,7 +1021,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 				)
 			}
 
-			for i := 0; i < 1; i++ {
+			for i := range 1 {
 				_, id := cluster.GetProcessGroupID(fdbv1beta2.ProcessClassTransaction, i)
 				processGroup := &fdbv1beta2.ProcessGroupStatus{
 					ProcessClass:   fdbv1beta2.ProcessClassTransaction,
@@ -1055,7 +1050,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 
 		When("No replacements are allowed", func() {
 			BeforeEach(func() {
-				cluster.Spec.AutomationOptions.MaxConcurrentReplacements = ptr.To(0)
+				cluster.Spec.AutomationOptions.MaxConcurrentReplacements = new(0)
 			})
 
 			It("should not have a replacements", func() {
@@ -1085,7 +1080,7 @@ var _ = Describe("replace_misconfigured_pods", func() {
 
 		When("Two replacements are allowed", func() {
 			BeforeEach(func() {
-				cluster.Spec.AutomationOptions.MaxConcurrentReplacements = ptr.To(2)
+				cluster.Spec.AutomationOptions.MaxConcurrentReplacements = new(2)
 			})
 
 			It("should have two replacements", func() {
@@ -1237,7 +1232,8 @@ var _ = DescribeTable("file_security_context_changed",
 		&corev1.PodSpec{SecurityContext: &corev1.PodSecurityContext{
 			FSGroupChangePolicy: &[]corev1.PodFSGroupChangePolicy{corev1.FSGroupChangeAlways}[0]}},
 		&corev1.PodSpec{SecurityContext: &corev1.PodSecurityContext{
-			FSGroupChangePolicy: &[]corev1.PodFSGroupChangePolicy{corev1.FSGroupChangeOnRootMismatch}[0]}},
+			FSGroupChangePolicy: &[]corev1.PodFSGroupChangePolicy{corev1.FSGroupChangeOnRootMismatch}[0],
+		}},
 		true,
 	),
 	Entry("nothing is changed, empty settings",

@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021-2026 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -28,7 +28,6 @@ import (
 	fdbv1beta2 "github.com/FoundationDB/fdb-kubernetes-operator/v2/api/v1beta2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/utils/ptr"
 )
 
 var _ = Describe("[plugin] exclusion status", func() {
@@ -659,7 +658,7 @@ var _ = Describe("[plugin] exclusion status", func() {
 		})
 
 		It("should include team tracker info for primary and remote regions", func() {
-			unhealthyServers := ptr.To(int64(1))
+			unhealthyServers := new(int64(1))
 			status := &fdbv1beta2.FoundationDBStatus{
 				Cluster: fdbv1beta2.FoundationDBStatusClusterInfo{
 					Data: fdbv1beta2.FoundationDBStatusDataStatistics{

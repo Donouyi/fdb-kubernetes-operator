@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2023 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -33,7 +33,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // Generated HashKey from int.
@@ -152,9 +151,7 @@ func (factory *Factory) GenerateCertificate() (*corev1.Secret, error) {
 
 	return &corev1.Secret{
 		Type: corev1.SecretTypeTLS,
-		ObjectMeta: metav1.ObjectMeta{
-			Name: factory.RandStringRunes(32),
-		},
+		Name: factory.RandStringRunes(32),
 		// Let the Kubernetes API do the base64 encoding
 		StringData: map[string]string{
 			"tls.crt": certPEM.String() + caPEM.String(),

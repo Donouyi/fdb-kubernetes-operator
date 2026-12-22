@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -28,8 +28,6 @@ import (
 
 	fdbv1beta2 "github.com/FoundationDB/fdb-kubernetes-operator/v2/api/v1beta2"
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 	ctrlClient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -37,10 +35,8 @@ import (
 func CreateDefaultCluster() *fdbv1beta2.FoundationDBCluster {
 	imageType := fdbv1beta2.ImageTypeSplit
 	return &fdbv1beta2.FoundationDBCluster{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "operator-test-1",
-			Namespace: "my-ns",
-		},
+		Name:      "operator-test-1",
+		Namespace: "my-ns",
 		Spec: fdbv1beta2.FoundationDBClusterSpec{
 			Version: fdbv1beta2.Versions.Default.String(),
 			ProcessCounts: fdbv1beta2.ProcessCounts{
@@ -52,11 +48,11 @@ func CreateDefaultCluster() *fdbv1beta2.FoundationDBCluster {
 			},
 			AutomationOptions: fdbv1beta2.FoundationDBClusterAutomationOptions{
 				Replacements: fdbv1beta2.AutomaticReplacementOptions{
-					Enabled:                     ptr.To(true),
-					FailureDetectionTimeSeconds: ptr.To(1),
-					TaintReplacementTimeSeconds: ptr.To(1),
+					Enabled:                     new(true),
+					FailureDetectionTimeSeconds: new(1),
+					TaintReplacementTimeSeconds: new(1),
 				},
-				WaitBetweenRemovalsSeconds: ptr.To(0),
+				WaitBetweenRemovalsSeconds: new(0),
 			},
 			MinimumUptimeSecondsForBounce: 1,
 			// TODO (johscheuer): Change this to the default one and adjust all test cases.
@@ -87,10 +83,8 @@ func GetEnvVars(container v1.Container) map[string]*v1.EnvVar {
 func CreateDefaultBackup(cluster *fdbv1beta2.FoundationDBCluster) *fdbv1beta2.FoundationDBBackup {
 	agentCount := 3
 	return &fdbv1beta2.FoundationDBBackup{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      cluster.Name,
-			Namespace: cluster.Namespace,
-		},
+		Name:      cluster.Name,
+		Namespace: cluster.Namespace,
 		Spec: fdbv1beta2.FoundationDBBackupSpec{
 			BackupState: fdbv1beta2.BackupStateRunning,
 			Version:     cluster.Spec.Version,
@@ -124,7 +118,7 @@ const letterBytes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 // GenerateRandomString can be used to generate a random string with length n
 func GenerateRandomString(n int) string {
 	var res strings.Builder
-	for i := 0; i < n; i++ {
+	for range n {
 		res.WriteByte(letterBytes[rand.IntN(len(letterBytes))])
 	}
 

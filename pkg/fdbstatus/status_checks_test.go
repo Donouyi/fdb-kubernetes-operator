@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2023 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,8 +24,6 @@ import (
 	"fmt"
 	"net"
 	"time"
-
-	"k8s.io/utils/ptr"
 
 	"github.com/go-logr/logr"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -1025,14 +1023,14 @@ var _ = Describe("status_checks", func() {
 										Description:          "",
 										Healthy:              true,
 										Name:                 "healthy",
-										MinReplicasRemaining: 4,
+										MinReplicasRemaining: 3,
 									},
 								},
 							},
 						},
 					},
 				}
-				Expect(DoStorageServerFaultDomainCheckOnStatus(status)).NotTo(HaveOccurred())
+				Expect(DoStorageServerFaultDomainCheckOnStatus(status)).To(Succeed())
 			})
 
 			It("primary storage server team unhealthy", func() {
@@ -1046,7 +1044,7 @@ var _ = Describe("status_checks", func() {
 										Description:          "",
 										Healthy:              false,
 										Name:                 "healthy",
-										MinReplicasRemaining: 4,
+										MinReplicasRemaining: 3,
 									},
 								},
 								{
@@ -1055,16 +1053,14 @@ var _ = Describe("status_checks", func() {
 										Description:          "",
 										Healthy:              true,
 										Name:                 "healthy",
-										MinReplicasRemaining: 0,
+										MinReplicasRemaining: 3,
 									},
 								},
 							},
 						},
 					},
 				}
-				err := DoStorageServerFaultDomainCheckOnStatus(status)
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(Equal("team tracker in primary is in unhealthy state"))
+				Expect(DoStorageServerFaultDomainCheckOnStatus(status)).To(Succeed())
 			})
 
 			It("remote storage server team unhealthy", func() {
@@ -1078,7 +1074,7 @@ var _ = Describe("status_checks", func() {
 										Description:          "",
 										Healthy:              true,
 										Name:                 "healthy",
-										MinReplicasRemaining: 4,
+										MinReplicasRemaining: 3,
 									},
 								},
 								{
@@ -1087,16 +1083,14 @@ var _ = Describe("status_checks", func() {
 										Description:          "",
 										Healthy:              false,
 										Name:                 "healthy",
-										MinReplicasRemaining: 0,
+										MinReplicasRemaining: 3,
 									},
 								},
 							},
 						},
 					},
 				}
-				err := DoStorageServerFaultDomainCheckOnStatus(status)
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(Equal("team tracker in remote is in unhealthy state"))
+				Expect(DoStorageServerFaultDomainCheckOnStatus(status)).To(Succeed())
 			})
 		})
 
@@ -1429,7 +1423,9 @@ var _ = Describe("status_checks", func() {
 			It("do storage server fault domain check", func() {
 				err := DoFaultDomainChecksOnStatus(status, true, false, false)
 				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(Equal("team tracker in remote is in unhealthy state"))
+				Expect(
+					err.Error(),
+				).To(Equal("team tracker in remote has 0 replicas left but we require at least 2"))
 			})
 
 			It("do log server fault domain check", func() {
@@ -1447,13 +1443,17 @@ var _ = Describe("status_checks", func() {
 			It("do storage server and log server fault domain checks", func() {
 				err := DoFaultDomainChecksOnStatus(status, true, true, false)
 				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(Equal("team tracker in remote is in unhealthy state"))
+				Expect(
+					err.Error(),
+				).To(Equal("team tracker in remote has 0 replicas left but we require at least 2"))
 			})
 
 			It("do all fault domain checks", func() {
 				err := DoFaultDomainChecksOnStatus(status, true, true, true)
 				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(Equal("team tracker in remote is in unhealthy state"))
+				Expect(
+					err.Error(),
+				).To(Equal("team tracker in remote has 0 replicas left but we require at least 2"))
 			})
 		})
 	})
@@ -2257,7 +2257,7 @@ var _ = Describe("status_checks", func() {
 					},
 					Cluster: fdbv1beta2.FoundationDBStatusClusterInfo{
 						BounceImpact: fdbv1beta2.FoundationDBBounceImpact{
-							CanCleanBounce: ptr.To(true),
+							CanCleanBounce: new(true),
 						},
 						RecoveryState: fdbv1beta2.RecoveryState{
 							ActiveGenerations: 1,
@@ -2352,7 +2352,7 @@ var _ = Describe("status_checks", func() {
 					},
 					Cluster: fdbv1beta2.FoundationDBStatusClusterInfo{
 						BounceImpact: fdbv1beta2.FoundationDBBounceImpact{
-							CanCleanBounce: ptr.To(false),
+							CanCleanBounce: new(false),
 						},
 						RecoveryState: fdbv1beta2.RecoveryState{
 							ActiveGenerations: 1,

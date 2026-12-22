@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2018-2025 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -441,7 +441,7 @@ func UpdateGlobalCoordinationState(
 
 			// Only add the process group if the exclusion is not done yet, either because the process group has the
 			// exclusion timestamp set or because the processes are excluded.
-			if !(processGroup.IsExcluded() || excluded) {
+			if !processGroup.IsExcluded() && !excluded {
 				if _, ok := pendingForExclusion[processGroup.ProcessGroupID]; !ok {
 					logger.V(1).
 						Info("Adding to pendingForExclusion", "processGroupID", processGroup.ProcessGroupID, "reason", "process group is marked for removal but not excluded")

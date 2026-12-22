@@ -1,18 +1,22 @@
 /*
-Copyright 2020 FoundationDB project authors.
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-*/
+ * foundationdbcluster_types_test.go
+ *
+ * This source file is part of the FoundationDB open source project
+ *
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 
 package v1beta2
 
@@ -31,7 +35,6 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 )
 
 var _ = Describe("[api] FoundationDBCluster", func() {
@@ -41,10 +44,8 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 		When("the version does not supports grv and commit proxies", func() {
 			It("should return the default role counts", func() {
 				cluster := &FoundationDBCluster{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "foo",
-						Namespace: "default",
-					},
+					Name:      "foo",
+					Namespace: "default",
 					Spec: FoundationDBClusterSpec{
 						DatabaseConfiguration: DatabaseConfiguration{
 							RedundancyMode: RedundancyModeDouble,
@@ -142,10 +143,8 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 
 			BeforeEach(func() {
 				cluster = &FoundationDBCluster{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "foo",
-						Namespace: "default",
-					},
+					Name:      "foo",
+					Namespace: "default",
 					Spec: FoundationDBClusterSpec{
 						DatabaseConfiguration: DatabaseConfiguration{
 							RedundancyMode: RedundancyModeDouble,
@@ -356,10 +355,8 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 		var cluster *FoundationDBCluster
 		BeforeEach(func() {
 			cluster = &FoundationDBCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "foo",
-					Namespace: "default",
-				},
+				Name:      "foo",
+				Namespace: "default",
 				Spec: FoundationDBClusterSpec{
 					Version: Versions.Default.String(),
 					DatabaseConfiguration: DatabaseConfiguration{
@@ -437,10 +434,8 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 	When("getting the default process counts with cross cluster replication", func() {
 		It("should return the default process counts", func() {
 			cluster := &FoundationDBCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "foo",
-					Namespace: "default",
-				},
+				Name:      "foo",
+				Namespace: "default",
 				Spec: FoundationDBClusterSpec{
 					Version: Versions.Default.String(),
 					DatabaseConfiguration: DatabaseConfiguration{
@@ -492,10 +487,8 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 	When("getting the default process counts with satellites", func() {
 		It("should return the default process counts", func() {
 			cluster := &FoundationDBCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "foo",
-					Namespace: "default",
-				},
+				Name:      "foo",
+				Namespace: "default",
 				Spec: FoundationDBClusterSpec{
 					Version: Versions.Default.String(),
 					DatabaseConfiguration: DatabaseConfiguration{
@@ -631,10 +624,8 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 	When("getting desired fault tolerance", func() {
 		It("should return the desired fault tolerance", func() {
 			cluster := &FoundationDBCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "foo",
-					Namespace: "default",
-				},
+				Name:      "foo",
+				Namespace: "default",
 			}
 
 			Expect(cluster.DesiredFaultTolerance()).To(Equal(1))
@@ -655,6 +646,17 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 			Expect(cluster.DesiredFaultTolerance()).To(Equal(1))
 			Expect(cluster.MinimumFaultDomains()).To(Equal(2))
 			Expect(cluster.DesiredCoordinatorCount()).To(Equal(9))
+
+			cluster.Spec.DatabaseConfiguration.RedundancyMode = RedundancyModeThreeDataHallFallback
+			Expect(cluster.DesiredFaultTolerance()).To(Equal(1))
+			Expect(cluster.MinimumFaultDomains()).To(Equal(2))
+			Expect(cluster.DesiredCoordinatorCount()).To(Equal(5))
+
+			cluster.Spec.DatabaseConfiguration.UsableRegions = 1
+			cluster.Spec.DatabaseConfiguration.RedundancyMode = RedundancyModeThreeDataHall
+			Expect(cluster.DesiredFaultTolerance()).To(Equal(2))
+			Expect(cluster.MinimumFaultDomains()).To(Equal(3))
+			Expect(cluster.DesiredCoordinatorCount()).To(Equal(9))
 		})
 	})
 
@@ -665,10 +667,8 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 			When("no storage migration settings are set", func() {
 				BeforeEach(func() {
 					cluster := &FoundationDBCluster{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "foo",
-							Namespace: "default",
-						},
+						Name:      "foo",
+						Namespace: "default",
 						Spec: FoundationDBClusterSpec{
 							Version: "7.1.0",
 						},
@@ -708,15 +708,13 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 				BeforeEach(func() {
 					migrationType := StorageMigrationTypeGradual
 					cluster := &FoundationDBCluster{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "foo",
-							Namespace: "default",
-						},
+						Name:      "foo",
+						Namespace: "default",
 						Spec: FoundationDBClusterSpec{
 							Version: "7.1.0",
 							DatabaseConfiguration: DatabaseConfiguration{
 								StorageMigrationType:           &migrationType,
-								PerpetualStorageWiggle:         ptr.To(1),
+								PerpetualStorageWiggle:         new(1),
 								PerpetualStorageWiggleLocality: nil,
 							},
 						},
@@ -762,16 +760,14 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 					migrationType := StorageMigrationTypeGradual
 					engine := StorageEngineRocksDbV1
 					cluster := &FoundationDBCluster{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "foo",
-							Namespace: "default",
-						},
+						Name:      "foo",
+						Namespace: "default",
 						Spec: FoundationDBClusterSpec{
 							Version: "7.1.0",
 							DatabaseConfiguration: DatabaseConfiguration{
 								StorageMigrationType:           &migrationType,
-								PerpetualStorageWiggle:         ptr.To(1),
-								PerpetualStorageWiggleLocality: ptr.To("dcid:remote"),
+								PerpetualStorageWiggle:         new(1),
+								PerpetualStorageWiggleLocality: new("dcid:remote"),
 								PerpetualStorageWiggleEngine:   &engine,
 							},
 						},
@@ -836,9 +832,11 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 				SnapshotIntervalSeconds: 864000,
 				Status: FoundationDBLiveBackupStatusState{
 					Running: true,
+					Name:    "Running",
 				},
-				Restorable: ptr.To(false),
-				UID:        ptr.To("3874300eea1e154e4079530b381f71c3"),
+				Restorable: new(false),
+				UID:        new("3874300eea1e154e4079530b381f71c3"),
+				Tag:        new(DefaultBackupTagBackupTag),
 			}))
 		})
 	})
@@ -1079,7 +1077,7 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 				newCoord[i], newCoord[j] = newCoord[j], newCoord[i]
 			})
 			Expect(str.HasCoordinators(newCoord)).To(BeTrue())
-			newCoord = make([]ProcessAddress, len(coordinators))
+			newCoord = make([]ProcessAddress, len(coordinators), len(coordinators)+1)
 			copy(newCoord, coordinators)
 			newCoord = append(
 				newCoord,
@@ -1103,10 +1101,8 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 		When("the version supports grv and commit proxies", func() {
 			BeforeEach(func() {
 				cluster = &FoundationDBCluster{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "foo",
-						Namespace: "default",
-					},
+					Name:      "foo",
+					Namespace: "default",
 					Spec: FoundationDBClusterSpec{
 						DatabaseConfiguration: DatabaseConfiguration{
 							RedundancyMode: RedundancyModeDouble,
@@ -1127,15 +1123,13 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 					RedundancyMode: RedundancyModeDouble,
 					StorageEngine:  StorageEngineSSD2,
 					UsableRegions:  1,
-					RoleCounts: RoleCounts{
-						Logs:          4,
-						Proxies:       5,
-						CommitProxies: 0,
-						GrvProxies:    0,
-						Resolvers:     1,
-						LogRouters:    -1,
-						RemoteLogs:    -1,
-					},
+					Logs:           4,
+					Proxies:        5,
+					CommitProxies:  0,
+					GrvProxies:     0,
+					Resolvers:      1,
+					LogRouters:     -1,
+					RemoteLogs:     -1,
 				}))
 
 				cluster.Spec = FoundationDBClusterSpec{
@@ -1146,15 +1140,13 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 					RedundancyMode: RedundancyModeDouble,
 					StorageEngine:  StorageEngineSSD2,
 					UsableRegions:  1,
-					RoleCounts: RoleCounts{
-						Logs:          3,
-						Proxies:       3,
-						CommitProxies: 0,
-						GrvProxies:    0,
-						Resolvers:     1,
-						LogRouters:    -1,
-						RemoteLogs:    -1,
-					},
+					Logs:           3,
+					Proxies:        3,
+					CommitProxies:  0,
+					GrvProxies:     0,
+					Resolvers:      1,
+					LogRouters:     -1,
+					RemoteLogs:     -1,
 				}))
 			})
 
@@ -1164,15 +1156,13 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 					RedundancyMode: RedundancyModeDouble,
 					StorageEngine:  StorageEngineSSD2,
 					UsableRegions:  1,
-					RoleCounts: RoleCounts{
-						Logs:          4,
-						Proxies:       3,
-						CommitProxies: 0,
-						GrvProxies:    0,
-						Resolvers:     1,
-						LogRouters:    -1,
-						RemoteLogs:    -1,
-					},
+					Logs:           4,
+					Proxies:        3,
+					CommitProxies:  0,
+					GrvProxies:     0,
+					Resolvers:      1,
+					LogRouters:     -1,
+					RemoteLogs:     -1,
 				}))
 			})
 
@@ -1183,15 +1173,13 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 					RedundancyMode: RedundancyModeDouble,
 					StorageEngine:  StorageEngineSSD2,
 					UsableRegions:  1,
-					RoleCounts: RoleCounts{
-						Logs:          4,
-						Proxies:       0,
-						CommitProxies: 2,
-						GrvProxies:    4,
-						Resolvers:     1,
-						LogRouters:    -1,
-						RemoteLogs:    -1,
-					},
+					Logs:           4,
+					Proxies:        0,
+					CommitProxies:  2,
+					GrvProxies:     4,
+					Resolvers:      1,
+					LogRouters:     -1,
+					RemoteLogs:     -1,
 				}))
 			})
 
@@ -1202,15 +1190,13 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 					RedundancyMode: RedundancyModeDouble,
 					StorageEngine:  StorageEngineSSD2,
 					UsableRegions:  1,
-					RoleCounts: RoleCounts{
-						Logs:          4,
-						Proxies:       0,
-						CommitProxies: 4,
-						GrvProxies:    1,
-						Resolvers:     1,
-						LogRouters:    -1,
-						RemoteLogs:    -1,
-					},
+					Logs:           4,
+					Proxies:        0,
+					CommitProxies:  4,
+					GrvProxies:     1,
+					Resolvers:      1,
+					LogRouters:     -1,
+					RemoteLogs:     -1,
 				}))
 			})
 
@@ -1222,15 +1208,13 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 					RedundancyMode: RedundancyModeDouble,
 					StorageEngine:  StorageEngineSSD2,
 					UsableRegions:  1,
-					RoleCounts: RoleCounts{
-						Logs:          4,
-						Proxies:       0,
-						CommitProxies: 4,
-						GrvProxies:    4,
-						Resolvers:     1,
-						LogRouters:    -1,
-						RemoteLogs:    -1,
-					},
+					Logs:           4,
+					Proxies:        0,
+					CommitProxies:  4,
+					GrvProxies:     4,
+					Resolvers:      1,
+					LogRouters:     -1,
+					RemoteLogs:     -1,
 				}))
 			})
 
@@ -1244,15 +1228,13 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 						RedundancyMode: RedundancyModeDouble,
 						StorageEngine:  StorageEngineSSD2,
 						UsableRegions:  1,
-						RoleCounts: RoleCounts{
-							Logs:          4,
-							Proxies:       0,
-							CommitProxies: 4,
-							GrvProxies:    4,
-							Resolvers:     1,
-							LogRouters:    -1,
-							RemoteLogs:    -1,
-						},
+						Logs:           4,
+						Proxies:        0,
+						CommitProxies:  4,
+						GrvProxies:     4,
+						Resolvers:      1,
+						LogRouters:     -1,
+						RemoteLogs:     -1,
 					}))
 				},
 			)
@@ -1265,12 +1247,10 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 				RedundancyMode: RedundancyModeDouble,
 				StorageEngine:  StorageEngineSSD,
 				UsableRegions:  1,
-				RoleCounts: RoleCounts{
-					Logs:          5,
-					Proxies:       1,
-					CommitProxies: 4,
-					GrvProxies:    2,
-				},
+				Logs:           5,
+				Proxies:        1,
+				CommitProxies:  4,
+				GrvProxies:     2,
 			}
 			// This check is not version dependent
 			Expect(configuration.AreSeparatedProxiesConfigured()).To(BeTrue())
@@ -1301,10 +1281,8 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 				RedundancyMode: RedundancyModeDouble,
 				StorageEngine:  StorageEngineSSD,
 				UsableRegions:  1,
-				RoleCounts: RoleCounts{
-					Logs:    5,
-					Proxies: 1,
-				},
+				Logs:           5,
+				Proxies:        1,
 			}
 			It("should be parsed correctly", func() {
 				Expect(
@@ -1323,11 +1301,9 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 				RedundancyMode: RedundancyModeDouble,
 				StorageEngine:  StorageEngineSSD,
 				UsableRegions:  1,
-				RoleCounts: RoleCounts{
-					Logs:          5,
-					CommitProxies: 2,
-					GrvProxies:    1,
-				},
+				Logs:           5,
+				CommitProxies:  2,
+				GrvProxies:     1,
 			}
 
 			It("should have separated proxies configured with FDB > 7.0.0", func() {
@@ -2749,8 +2725,8 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 	Context("Normalize cluster spec", func() {
 		When("log routers are missing", func() {
 			It("should set the correct value (-1) for log routers", func() {
-				spec := DatabaseConfiguration{}
-				spec.RemoteLogs = 9
+				spec := DatabaseConfiguration{
+					RemoteLogs: 9}
 				normalized := spec.NormalizeConfiguration(&FoundationDBCluster{})
 				Expect(normalized.LogRouters).To(Equal(-1))
 				Expect(normalized.RemoteLogs).To(Equal(9))
@@ -3162,9 +3138,7 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 	When("a process group is being removed", func() {
 		It("should remove the process group", func() {
 			cluster := &FoundationDBCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "sample-cluster",
-				},
+				Name: "sample-cluster",
 			}
 			Expect(cluster.ProcessGroupIsBeingRemoved("storage-1")).To(BeFalse())
 
@@ -3187,11 +3161,9 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 			BeforeEach(func() {
 				createCluster = func() *FoundationDBCluster {
 					return &FoundationDBCluster{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:       "sample-cluster",
-							Namespace:  "default",
-							Generation: 2,
-						},
+						Name:       "sample-cluster",
+						Namespace:  "default",
+						Generation: 2,
 						Spec: FoundationDBClusterSpec{
 							Version:               "7.0.0",
 							DatabaseConfiguration: DatabaseConfiguration{},
@@ -3454,11 +3426,9 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 			BeforeEach(func() {
 				createCluster = func() *FoundationDBCluster {
 					return &FoundationDBCluster{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:       "sample-cluster",
-							Namespace:  "default",
-							Generation: 2,
-						},
+						Name:       "sample-cluster",
+						Namespace:  "default",
+						Generation: 2,
 						Spec: FoundationDBClusterSpec{
 							Version:               Versions.Default.String(),
 							DatabaseConfiguration: DatabaseConfiguration{},
@@ -3726,24 +3696,18 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 					Processes: map[ProcessClass]ProcessSettings{
 						ProcessClassGeneral: {
 							PodTemplate: &corev1.PodTemplateSpec{
-								ObjectMeta: metav1.ObjectMeta{
-									Labels: map[string]string{"test-label": "label1"},
-								},
+								Labels: map[string]string{"test-label": "label1"},
 							},
 							CustomParameters: FoundationDBCustomParameters{"test_knob=value1"},
 						},
 						ProcessClassStorage: {
 							PodTemplate: &corev1.PodTemplateSpec{
-								ObjectMeta: metav1.ObjectMeta{
-									Labels: map[string]string{"test-label": "label2"},
-								},
+								Labels: map[string]string{"test-label": "label2"},
 							},
 						},
 						ProcessClassStateless: {
 							PodTemplate: &corev1.PodTemplateSpec{
-								ObjectMeta: metav1.ObjectMeta{
-									Labels: map[string]string{"test-label": "label3"},
-								},
+								Labels: map[string]string{"test-label": "label3"},
 							},
 						},
 					},
@@ -3751,7 +3715,7 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 			}
 			settings := cluster.GetProcessSettings(ProcessClassStorage)
 			Expect(
-				settings.PodTemplate.ObjectMeta.Labels,
+				settings.PodTemplate.Labels,
 			).To(Equal(map[string]string{"test-label": "label2"}))
 			Expect(
 				settings.CustomParameters,
@@ -3788,6 +3752,9 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 			Expect(cluster.ShouldUseLocks()).To(BeFalse())
 
 			cluster.Spec.DatabaseConfiguration.RedundancyMode = RedundancyModeThreeDataHall
+			Expect(cluster.ShouldUseLocks()).To(BeTrue())
+
+			cluster.Spec.DatabaseConfiguration.RedundancyMode = RedundancyModeThreeDataHallFallback
 			Expect(cluster.ShouldUseLocks()).To(BeTrue())
 
 			cluster.Spec.DatabaseConfiguration.RedundancyMode = RedundancyModeDouble
@@ -3828,7 +3795,7 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 	Describe("filter by condition", func() {
 		var status []*ProcessGroupStatus
 		BeforeEach(func() {
-			status = nil
+			status = make([]*ProcessGroupStatus, 0, 5)
 			status = append(status, &ProcessGroupStatus{
 				ProcessGroupID: "storage-1",
 			})
@@ -4304,12 +4271,12 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 		})
 
 		It("is required with the flag set to true", func() {
-			cluster.Spec.UseExplicitListenAddress = ptr.To(true)
+			cluster.Spec.UseExplicitListenAddress = new(true)
 			Expect(cluster.NeedsExplicitListenAddress()).To(BeTrue())
 		})
 
 		It("is not required with the flag set to false", func() {
-			cluster.Spec.UseExplicitListenAddress = ptr.To(false)
+			cluster.Spec.UseExplicitListenAddress = new(false)
 			Expect(cluster.NeedsExplicitListenAddress()).To(BeFalse())
 		})
 	})
@@ -4671,18 +4638,18 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 				It("should always return true as the default is using DNS", func() {
 					Expect(cluster.NeedsHeadlessService()).To(BeTrue())
 
-					cluster.Spec.Routing.HeadlessService = ptr.To(true)
+					cluster.Spec.Routing.HeadlessService = new(true)
 					Expect(cluster.NeedsHeadlessService()).To(BeTrue())
 				})
 
 				It("can be overridden by the DNS in cluster file setting", func() {
-					cluster.Spec.Routing.HeadlessService = ptr.To(false)
-					cluster.Spec.Routing.UseDNSInClusterFile = ptr.To(true)
+					cluster.Spec.Routing.HeadlessService = new(false)
+					cluster.Spec.Routing.UseDNSInClusterFile = new(true)
 					Expect(cluster.NeedsHeadlessService()).To(BeTrue())
 				})
 
 				It("can be overridden by the DNS in locality setting", func() {
-					cluster.Spec.Routing.HeadlessService = ptr.To(false)
+					cluster.Spec.Routing.HeadlessService = new(false)
 					Expect(cluster.NeedsHeadlessService()).To(BeTrue())
 				})
 			})
@@ -4691,23 +4658,23 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 				It("respects the value in the flag", func() {
 					Expect(cluster.UseDNSInClusterFile()).To(BeTrue())
 
-					cluster.Spec.Routing.UseDNSInClusterFile = ptr.To(false)
+					cluster.Spec.Routing.UseDNSInClusterFile = new(false)
 					Expect(cluster.UseDNSInClusterFile()).To(BeFalse())
 				})
 			})
 
 			When("checking whether we use DNS in the locality fields", func() {
 				It("respects the value in the flag", func() {
-					cluster.Spec.Routing.UseDNSInClusterFile = ptr.To(false)
+					cluster.Spec.Routing.UseDNSInClusterFile = new(false)
 					Expect(cluster.DefineDNSLocalityFields()).To(BeFalse())
 
-					cluster.Spec.Routing.DefineDNSLocalityFields = ptr.To(true)
+					cluster.Spec.Routing.DefineDNSLocalityFields = new(true)
 					Expect(cluster.DefineDNSLocalityFields()).To(BeTrue())
 				})
 
 				It("can be overridden by the DNS in cluster file setting", func() {
-					cluster.Spec.Routing.DefineDNSLocalityFields = ptr.To(false)
-					cluster.Spec.Routing.UseDNSInClusterFile = ptr.To(true)
+					cluster.Spec.Routing.DefineDNSLocalityFields = new(false)
+					cluster.Spec.Routing.UseDNSInClusterFile = new(true)
 					Expect(cluster.DefineDNSLocalityFields()).To(BeTrue())
 				})
 			})
@@ -5114,10 +5081,10 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 		DescribeTable("it should return if the cluster is valid",
 			func(cluster *FoundationDBCluster, expected error) {
 				if expected == nil {
-					Expect(cluster.Validate()).NotTo(HaveOccurred())
+					Expect(cluster.Validate(nil)).NotTo(HaveOccurred())
 					return
 				}
-				Expect(cluster.Validate()).To(Equal(expected))
+				Expect(cluster.Validate(nil)).To(Equal(expected))
 			},
 			Entry("valid cluster spec",
 				&FoundationDBCluster{
@@ -5247,6 +5214,347 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 				fmt.Errorf("version: 7.0.0 is not supported, minimum supported version is: 7.1.0"),
 			),
 		)
+
+		DescribeTable("it should validate AllowedPodModifications against pod templates",
+			func(cluster *FoundationDBCluster, mods *AllowedPodModifications, expected error) {
+				if expected == nil {
+					Expect(cluster.Validate(mods)).NotTo(HaveOccurred())
+					return
+				}
+				Expect(cluster.Validate(mods)).To(Equal(expected))
+			},
+			Entry("valid cluster, nil modifications",
+				&FoundationDBCluster{
+					Spec: FoundationDBClusterSpec{
+						Version: Versions.Default.String(),
+						DatabaseConfiguration: DatabaseConfiguration{
+							StorageEngine: StorageEngineSSD2,
+						},
+					},
+				},
+				nil,
+				nil,
+			),
+			Entry("valid cluster, no pod template defined",
+				&FoundationDBCluster{
+					Spec: FoundationDBClusterSpec{
+						Version: Versions.Default.String(),
+						DatabaseConfiguration: DatabaseConfiguration{
+							StorageEngine: StorageEngineSSD2,
+						},
+					},
+				},
+				&AllowedPodModifications{AllowHostNetwork: new(false)},
+				nil,
+			),
+			Entry(
+				"forbidden hostNetwork in storage pod template",
+				&FoundationDBCluster{
+					Spec: FoundationDBClusterSpec{
+						Version: Versions.Default.String(),
+						DatabaseConfiguration: DatabaseConfiguration{
+							StorageEngine: StorageEngineSSD2,
+						},
+						Processes: map[ProcessClass]ProcessSettings{
+							ProcessClassStorage: {
+								PodTemplate: &corev1.PodTemplateSpec{
+									Spec: corev1.PodSpec{HostNetwork: true},
+								},
+							},
+						},
+					},
+				},
+				&AllowedPodModifications{AllowHostNetwork: new(false)},
+				fmt.Errorf(
+					"Forbidden PodSpec for storage: spec.HostNetwork is set to true, which is forbidden",
+				),
+			),
+			Entry("allowed hostNetwork in storage pod template",
+				&FoundationDBCluster{
+					Spec: FoundationDBClusterSpec{
+						Version: Versions.Default.String(),
+						DatabaseConfiguration: DatabaseConfiguration{
+							StorageEngine: StorageEngineSSD2,
+						},
+						Processes: map[ProcessClass]ProcessSettings{
+							ProcessClassStorage: {
+								PodTemplate: &corev1.PodTemplateSpec{
+									Spec: corev1.PodSpec{HostNetwork: true},
+								},
+							},
+						},
+					},
+				},
+				&AllowedPodModifications{AllowHostNetwork: new(true)},
+				nil,
+			),
+			Entry(
+				"forbidden serviceAccountName in pod template",
+				&FoundationDBCluster{
+					Spec: FoundationDBClusterSpec{
+						Version: Versions.Default.String(),
+						DatabaseConfiguration: DatabaseConfiguration{
+							StorageEngine: StorageEngineSSD2,
+						},
+						Processes: map[ProcessClass]ProcessSettings{
+							ProcessClassStorage: {
+								PodTemplate: &corev1.PodTemplateSpec{
+									Spec: corev1.PodSpec{ServiceAccountName: "operator-sa"},
+								},
+							},
+						},
+					},
+				},
+				&AllowedPodModifications{
+					AllowedServiceAccountNames: map[string]None{"other-sa": {}},
+				},
+				fmt.Errorf(
+					"Forbidden PodSpec for storage: spec.ServiceAccountName is set to operator-sa, which is forbidden, allowed values: other-sa",
+				),
+			),
+			Entry("allowed serviceAccountName in pod template",
+				&FoundationDBCluster{
+					Spec: FoundationDBClusterSpec{
+						Version: Versions.Default.String(),
+						DatabaseConfiguration: DatabaseConfiguration{
+							StorageEngine: StorageEngineSSD2,
+						},
+						Processes: map[ProcessClass]ProcessSettings{
+							ProcessClassStorage: {
+								PodTemplate: &corev1.PodTemplateSpec{
+									Spec: corev1.PodSpec{ServiceAccountName: "my-sa"},
+								},
+							},
+						},
+					},
+				},
+				&AllowedPodModifications{AllowedServiceAccountNames: map[string]None{"my-sa": {}}},
+				nil,
+			),
+			Entry(
+				"forbidden volume source in pod template",
+				&FoundationDBCluster{
+					Spec: FoundationDBClusterSpec{
+						Version: Versions.Default.String(),
+						DatabaseConfiguration: DatabaseConfiguration{
+							StorageEngine: StorageEngineSSD2,
+						},
+						Processes: map[ProcessClass]ProcessSettings{
+							ProcessClassStorage: {
+								PodTemplate: &corev1.PodTemplateSpec{
+									Spec: corev1.PodSpec{
+										Volumes: []corev1.Volume{{
+											Name: "credentials",
+											Secret: &corev1.SecretVolumeSource{
+												SecretName: "my-secret",
+											},
+										}},
+									},
+								},
+							},
+						},
+					},
+				},
+				&AllowedPodModifications{
+					AllowedAdditionalVolumeSources: map[string]None{"configmap": {}},
+				},
+				fmt.Errorf(
+					"Forbidden PodSpec for storage: spec.Volumes has a secret volume, which is forbidden, allowed volume types: configmap",
+				),
+			),
+		)
+
+		When("multiple process classes have forbidden pod specs", func() {
+			It("should collect all violations into one error", func() {
+				cluster := &FoundationDBCluster{
+					Spec: FoundationDBClusterSpec{
+						Version: Versions.Default.String(),
+						DatabaseConfiguration: DatabaseConfiguration{
+							StorageEngine: StorageEngineSSD2,
+						},
+						Processes: map[ProcessClass]ProcessSettings{
+							ProcessClassStorage: {
+								PodTemplate: &corev1.PodTemplateSpec{
+									Spec: corev1.PodSpec{HostNetwork: true},
+								},
+							},
+							ProcessClassLog: {
+								PodTemplate: &corev1.PodTemplateSpec{
+									Spec: corev1.PodSpec{HostNetwork: true},
+								},
+							},
+						},
+					},
+				}
+				mods := &AllowedPodModifications{AllowHostNetwork: new(false)}
+				err := cluster.Validate(mods)
+				Expect(err).To(HaveOccurred())
+				Expect(
+					err,
+				).To(MatchError(ContainSubstring("Forbidden PodSpec for storage: spec.HostNetwork is set to true, which is forbidden")))
+				Expect(
+					err,
+				).To(MatchError(ContainSubstring("Forbidden PodSpec for log: spec.HostNetwork is set to true, which is forbidden")))
+			})
+		})
+	})
+
+	When("validating the monitor version of a cluster", func() {
+		var cluster *FoundationDBCluster
+
+		BeforeEach(func() {
+			cluster = &FoundationDBCluster{
+				Spec: FoundationDBClusterSpec{
+					Version: "7.4.6",
+					DatabaseConfiguration: DatabaseConfiguration{
+						StorageEngine: StorageEngineSSD2,
+					},
+				},
+			}
+		})
+
+		It("should not pin the main container image if the monitor version is unset", func() {
+			Expect(cluster.UsePinnedMainContainerImage()).To(BeFalse())
+			Expect(cluster.GetMonitorVersion()).To(BeEmpty())
+			Expect(cluster.Validate(nil)).To(Succeed())
+		})
+
+		It("should not support the shared binary config", func() {
+			Expect(cluster.MonitorSupportsSharedBinaryConfig()).To(BeFalse())
+		})
+
+		It("should default the monitor version to the version", func() {
+			Expect(cluster.GetMonitorVersionOrDefault()).To(Equal("7.4.6"))
+		})
+
+		When("the monitor version is set", func() {
+			BeforeEach(func() {
+				cluster.Spec.MainContainer.MonitorVersion = new("7.3.63")
+			})
+
+			It("should not support the shared binary config for an old monitor version", func() {
+				Expect(cluster.MonitorSupportsSharedBinaryConfig()).To(BeFalse())
+			})
+
+			When("the monitor version supports the shared binary config", func() {
+				BeforeEach(func() {
+					cluster.Spec.MainContainer.MonitorVersion = new("7.4.11")
+				})
+
+				It("should support the shared binary config", func() {
+					Expect(cluster.MonitorSupportsSharedBinaryConfig()).To(BeTrue())
+				})
+
+				When("the image type is split", func() {
+					BeforeEach(func() {
+						cluster.Spec.ImageType = new(ImageTypeSplit)
+					})
+
+					It("should not support the shared binary config", func() {
+						Expect(cluster.MonitorSupportsSharedBinaryConfig()).To(BeFalse())
+					})
+				})
+
+				DescribeTable("when the disable annotation is set",
+					func(value string, expected bool) {
+						cluster.Annotations = map[string]string{
+							DisableSharedBinaryConfigAnnotation: value,
+						}
+						Expect(cluster.MonitorSupportsSharedBinaryConfig()).To(Equal(expected))
+					},
+					Entry("true", "true", false),
+					Entry("True", "True", false),
+					Entry("1", "1", false),
+					Entry("false", "false", true),
+					Entry("empty", "", true),
+					Entry("invalid", "disabled", true),
+				)
+			})
+
+			It("should pin the main container image", func() {
+				Expect(cluster.UsePinnedMainContainerImage()).To(BeTrue())
+				Expect(cluster.GetMonitorVersion()).To(Equal("7.3.63"))
+				Expect(cluster.GetMonitorVersionOrDefault()).To(Equal("7.3.63"))
+				Expect(cluster.Validate(nil)).To(Succeed())
+			})
+
+			When("the monitor version is equal to the version", func() {
+				BeforeEach(func() {
+					cluster.Spec.Version = "7.3.63"
+				})
+
+				It("should be valid", func() {
+					Expect(cluster.Validate(nil)).To(Succeed())
+				})
+			})
+
+			When("the version is a different patch version of the monitor version", func() {
+				BeforeEach(func() {
+					cluster.Spec.Version = "7.3.64"
+				})
+
+				It("should be valid", func() {
+					Expect(cluster.Validate(nil)).To(Succeed())
+				})
+			})
+
+			When("the monitor version is invalid", func() {
+				BeforeEach(func() {
+					cluster.Spec.MainContainer.MonitorVersion = new("invalid")
+				})
+
+				It("should return an error", func() {
+					Expect(
+						cluster.Validate(nil),
+					).To(MatchError(ContainSubstring("monitorVersion is not a valid version")))
+				})
+			})
+
+			When("the image type is split", func() {
+				BeforeEach(func() {
+					cluster.Spec.ImageType = new(ImageTypeSplit)
+				})
+
+				It("should return an error", func() {
+					Expect(
+						cluster.Validate(nil),
+					).To(MatchError(ContainSubstring("only supported with the unified image type")))
+					Expect(cluster.UsePinnedMainContainerImage()).To(BeFalse())
+				})
+			})
+
+			When("the monitor version is set on the sidecar container", func() {
+				BeforeEach(func() {
+					cluster.Spec.SidecarContainer.MonitorVersion = new("7.3.63")
+				})
+
+				It("should return an error", func() {
+					Expect(
+						cluster.Validate(nil),
+					).To(MatchError(ContainSubstring("not supported for the sidecar container")))
+				})
+			})
+
+			When("a patch upgrade is in progress", func() {
+				BeforeEach(func() {
+					cluster.Status.RunningVersion = "7.4.5"
+				})
+
+				It("should be valid", func() {
+					Expect(cluster.Validate(nil)).To(Succeed())
+				})
+			})
+
+			When("an upgrade to a protocol incompatible version is in progress", func() {
+				BeforeEach(func() {
+					cluster.Status.RunningVersion = "7.3.63"
+				})
+
+				It("should be valid", func() {
+					Expect(cluster.Validate(nil)).To(Succeed())
+				})
+			})
+		})
 	})
 
 	When("adding processes to the no-schedule list", func() {
@@ -5652,9 +5960,7 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 		},
 		Entry("when the process group has no prefix",
 			&FoundationDBCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "testing-cluster",
-				},
+				Name: "testing-cluster",
 			},
 			&ProcessGroupStatus{
 				ProcessGroupID: "storage-1",
@@ -5663,9 +5969,7 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 			"testing-cluster-storage-1"),
 		Entry("when the process group has a prefix",
 			&FoundationDBCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "testing-cluster",
-				},
+				Name: "testing-cluster",
 			},
 			&ProcessGroupStatus{
 				ProcessGroupID: "this-is-my-fancy-prefix-storage-1",
@@ -5674,9 +5978,7 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 			"testing-cluster-storage-1"),
 		Entry("when the process group has no prefix and the process class has an underscore",
 			&FoundationDBCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "testing-cluster",
-				},
+				Name: "testing-cluster",
 			},
 			&ProcessGroupStatus{
 				ProcessGroupID: "cluster-controller-1",
@@ -5685,9 +5987,7 @@ var _ = Describe("[api] FoundationDBCluster", func() {
 			"testing-cluster-cluster-controller-1"),
 		Entry("when the process group has a prefix and the process class has an underscore",
 			&FoundationDBCluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "testing-cluster",
-				},
+				Name: "testing-cluster",
 			},
 			&ProcessGroupStatus{
 				ProcessGroupID: "this-is-my-fancy-prefix-cluster-controller-1",

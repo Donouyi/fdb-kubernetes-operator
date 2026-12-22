@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,8 +21,9 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"sort"
@@ -38,7 +39,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/cli-runtime/pkg/genericiooptions"
 	"k8s.io/client-go/rest"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -125,7 +125,7 @@ func newAnalyzeCmd(streams genericiooptions.IOStreams) *cobra.Command {
 				}
 
 				for _, cluster := range clusterList.Items {
-					clusters = append(clusters, ptr.To(cluster))
+					clusters = append(clusters, new(cluster))
 				}
 			} else {
 				for _, clusterName := range args {
@@ -272,7 +272,7 @@ func analyzeCluster(
 	}
 
 	// 2. Check if reconciled
-	if cluster.Status.Generations.Reconciled == cluster.ObjectMeta.Generation {
+	if cluster.Status.Generations.Reconciled == cluster.Generation {
 		printStatement(cmd, "Cluster is reconciled", goodMessage)
 	} else {
 		foundIssues = true
@@ -575,7 +575,7 @@ func getStatus(
 	}
 
 	status := &fdbv1beta2.FoundationDBStatus{}
-	err = json.Unmarshal(content, status)
+	err = jsonv2.Unmarshal(content, status)
 	if err != nil {
 		return nil, err
 	}
@@ -651,7 +651,6 @@ func analyzeStatusInternal(
 
 		foundIssues = true
 		addr := process.Address.StringWithoutFlags()
-		processesWithError = append(processesWithError, addr)
 		for _, message := range process.Messages {
 			printStatement(
 				cmd,
@@ -664,6 +663,16 @@ func analyzeStatusInternal(
 				errorMessage,
 			)
 		}
+
+		if autoFix && process.Address.IPAddress == nil {
+			cmd.Printf(
+				"Skipping auto-fix for process %s: address %q is not a valid IP\n",
+				process.Locality[fdbv1beta2.FDBLocalityInstanceIDKey],
+				addr,
+			)
+			continue
+		}
+		processesWithError = append(processesWithError, addr)
 	}
 
 	if len(processesWithError) > 0 && autoFix {
@@ -672,17 +681,30 @@ func analyzeStatusInternal(
 		for _, process := range processesWithError {
 			cmd.Println("Start killing", process)
 			killCmd := fmt.Sprintf("kill; kill %s; sleep 5; status", process)
-			_, stderr, err := kubeHelper.ExecuteCommandOnPod(
+			var stderr bytes.Buffer
+			// Use ExecuteCommandRaw (argv) here instead of ExecuteCommandOnPod. The latter wraps in
+			// bash -c, and the address comes from FDB's status JSON, so a shell metacharacter in
+			// there would let an attacker inject commands.
+			err := kubeHelper.ExecuteCommandRaw(
 				cmd.Context(),
 				kubeClient,
 				restConfig,
-				pod,
+				pod.Namespace,
+				pod.Name,
 				fdbv1beta2.MainContainerName,
-				fmt.Sprintf("fdbcli --exec '%s'", killCmd),
+				[]string{"fdbcli", "--exec", killCmd},
+				nil,
+				nil,
+				&stderr,
 				false,
 			)
 			if err != nil {
-				return fmt.Errorf("error killing process %s status: %s, %w", process, stderr, err)
+				return fmt.Errorf(
+					"error killing process %s status: %s, %w",
+					process,
+					stderr.String(),
+					err,
+				)
 			}
 			time.Sleep(5 * time.Second)
 		}

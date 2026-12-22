@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021-2022 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -74,6 +74,19 @@ func (version Version) SupportsRecoveryState() bool {
 	return version.IsAtLeast(Versions.SupportsRecoveryState)
 }
 
+// SupportsSharedBinaryConfig returns true if the fdb-kubernetes-monitor of this version supports the UseSharedBinary
+// option in the process configuration, retries to load a configuration if the binary is not available yet and removes
+// unused binaries from the shared binary directory. The features are not available in the 7.3 and older releases.
+func (version Version) SupportsSharedBinaryConfig() bool {
+	switch {
+	case version.Major == 7 && version.Minor == 4:
+		return version.IsAtLeast(Versions.SupportsSharedBinaryConfig74)
+	default:
+		// All newer releases than 7.4 and 8.0.0 contain the features. 7.3 and older releases will not get the features.
+		return version.IsAtLeast(Versions.SupportsSharedBinaryConfig)
+	}
+}
+
 // SupportsVersionChange returns true if the current version can be downgraded or upgraded to provided other version.
 func (version Version) SupportsVersionChange(other Version) bool {
 	return version.IsProtocolCompatible(other) || other.IsAtLeast(version)
@@ -115,6 +128,11 @@ func (version Version) IsProtocolCompatible(other Version) bool {
 	return version.Version.IsProtocolCompatible(other.Version)
 }
 
+// UsesMutationLogType determines whether this FDB version uses the --mutation-log-type flag instead of --partitioned-log.
+func (version Version) UsesMutationLogType() bool {
+	return version.Version.IsAtLeast(Versions.UsesMutationLogType.Version)
+}
+
 // Equal checks if two Version are the same.
 func (version Version) Equal(other Version) bool {
 	return version.Version.Equal(other.Version)
@@ -147,6 +165,8 @@ var Versions = struct {
 	NextPatchVersion,
 	MinimumVersion,
 	SupportsIsPresent,
+	SupportsSharedBinaryConfig74,
+	SupportsSharedBinaryConfig,
 	SupportsShardedRocksDB,
 	SupportsRedwood1,
 	SupportsBackupEncryption,
@@ -156,6 +176,7 @@ var Versions = struct {
 	SupportsRecoveryState,
 	SupportsLocalityBasedExclusions71,
 	SupportsLocalityBasedExclusions,
+	UsesMutationLogType,
 	Default Version
 }{
 	Default:                           Version{api.Version{Major: 7, Minor: 1, Patch: 57}},
@@ -165,6 +186,8 @@ var Versions = struct {
 	NextMajorVersion:                  Version{api.Version{Major: 8, Minor: 0, Patch: 0}},
 	MinimumVersion:                    Version{api.Version{Major: 7, Minor: 1, Patch: 0}},
 	SupportsIsPresent:                 Version{api.Version{Major: 7, Minor: 1, Patch: 4}},
+	SupportsSharedBinaryConfig74:      Version{api.Version{Major: 7, Minor: 4, Patch: 11}},
+	SupportsSharedBinaryConfig:        Version{api.Version{Major: 8, Minor: 0, Patch: 1}},
 	SupportsShardedRocksDB:            Version{api.Version{Major: 7, Minor: 2, Patch: 0}},
 	SupportsRedwood1:                  Version{api.Version{Major: 7, Minor: 3, Patch: 0}},
 	SupportsRecoveryState:             Version{api.Version{Major: 7, Minor: 1, Patch: 22}},
@@ -172,4 +195,5 @@ var Versions = struct {
 	SupportsLocalityBasedExclusions:   Version{api.Version{Major: 7, Minor: 3, Patch: 26}},
 	SupportsBackupEncryption:          Version{api.Version{Major: 7, Minor: 4, Patch: 6}},
 	SupportsBackupEncryption73:        Version{api.Version{Major: 7, Minor: 3, Patch: 73}},
+	UsesMutationLogType:               Version{api.Version{Major: 7, Minor: 4, Patch: 7}},
 }

@@ -1,9 +1,9 @@
 /*
- * client.go
+ * client_test.go
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -45,12 +45,10 @@ import (
 
 func createDummyPod() *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "default",
-			Name:      "pod1",
-			Labels: map[string]string{
-				"app": "app1",
-			},
+		Namespace: "default",
+		Name:      "pod1",
+		Labels: map[string]string{
+			"app": "app1",
 		},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{
@@ -74,7 +72,7 @@ var _ = Describe("[mock client]", func() {
 			pod := createDummyPod()
 			err := mockClient.Create(context.TODO(), pod)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(pod.ObjectMeta.Generation).To(Equal(int64(1)))
+			Expect(pod.Generation).To(Equal(int64(1)))
 
 			podCopy := &corev1.Pod{}
 			err = mockClient.Get(
@@ -86,7 +84,7 @@ var _ = Describe("[mock client]", func() {
 			Expect(podCopy.Name).To(Equal("pod1"))
 			Expect(len(podCopy.Spec.Containers)).To(Equal(1))
 			Expect(podCopy.Spec.Containers[0].Name).To(Equal("test-container"))
-			Expect(podCopy.ObjectMeta.Generation).To(Equal(int64(1)))
+			Expect(podCopy.Generation).To(Equal(int64(1)))
 		})
 	})
 
@@ -96,7 +94,7 @@ var _ = Describe("[mock client]", func() {
 			expectedCreationTime := time.Now().Add(-15 * time.Minute)
 			pod.CreationTimestamp.Time = expectedCreationTime
 			Expect(mockClient.Create(context.TODO(), pod)).NotTo(HaveOccurred())
-			Expect(pod.ObjectMeta.Generation).To(Equal(int64(1)))
+			Expect(pod.Generation).To(Equal(int64(1)))
 
 			podCopy := &corev1.Pod{}
 			Expect(
@@ -109,9 +107,9 @@ var _ = Describe("[mock client]", func() {
 			Expect(podCopy.Name).To(Equal("pod1"))
 			Expect(len(podCopy.Spec.Containers)).To(Equal(1))
 			Expect(podCopy.Spec.Containers[0].Name).To(Equal("test-container"))
-			Expect(podCopy.ObjectMeta.Generation).To(Equal(int64(1)))
+			Expect(podCopy.Generation).To(Equal(int64(1)))
 			Expect(
-				podCopy.ObjectMeta.CreationTimestamp.Time.Minute(),
+				podCopy.CreationTimestamp.Minute(),
 			).To(Equal(expectedCreationTime.Minute()))
 		})
 	})
@@ -136,7 +134,7 @@ var _ = Describe("[mock client]", func() {
 			Expect(pod.Name).To(Equal("pod1"))
 			Expect(len(pod.Spec.Containers)).To(Equal(1))
 			Expect(pod.Spec.Containers[0].Name).To(Equal("test-container"))
-			Expect(pod.ObjectMeta.Generation).To(Equal(int64(1)))
+			Expect(pod.Generation).To(Equal(int64(1)))
 			Expect(pod.Status.PodIP).To(Equal("1.1.0.1"))
 		})
 
@@ -157,7 +155,7 @@ var _ = Describe("[mock client]", func() {
 				Expect(pod.Name).To(Equal("pod1"))
 				Expect(len(pod.Spec.Containers)).To(Equal(1))
 				Expect(pod.Spec.Containers[0].Name).To(Equal("test-container"))
-				Expect(pod.ObjectMeta.Generation).To(Equal(int64(1)))
+				Expect(pod.Generation).To(Equal(int64(1)))
 				Expect(pod.Status.PodIP).To(Equal(""))
 			})
 		})
@@ -177,28 +175,24 @@ var _ = Describe("[mock client]", func() {
 	When("creating a service", func() {
 		It("should create the service", func() {
 			service := &corev1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "default",
-					Name:      "service1",
-				},
+				Namespace: "default",
+				Name:      "service1",
 			}
 			err := mockClient.Create(context.TODO(), service)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(service.ObjectMeta.Generation).To(Equal(int64(1)))
+			Expect(service.Generation).To(Equal(int64(1)))
 			Expect(service.Spec.ClusterIP).To(Equal("192.168.0.1"))
 
 			service = &corev1.Service{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "default",
-					Name:      "service2",
-				},
+				Namespace: "default",
+				Name:      "service2",
 				Spec: corev1.ServiceSpec{
 					ClusterIP: "None",
 				},
 			}
 			err = mockClient.Create(context.TODO(), service)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(service.ObjectMeta.Generation).To(Equal(int64(1)))
+			Expect(service.Generation).To(Equal(int64(1)))
 			Expect(service.Spec.ClusterIP).To(Equal("None"))
 		})
 	})
@@ -298,7 +292,7 @@ var _ = Describe("[mock client]", func() {
 
 			err = mockClient.Update(context.TODO(), pod)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(pod.ObjectMeta.Generation).To(Equal(int64(2)))
+			Expect(pod.Generation).To(Equal(int64(2)))
 
 			podCopy := &corev1.Pod{}
 			err = mockClient.Get(
@@ -310,11 +304,11 @@ var _ = Describe("[mock client]", func() {
 			Expect(len(podCopy.Spec.Containers)).To(Equal(1))
 			Expect(len(podCopy.Spec.Containers[0].Env)).To(Equal(1))
 			Expect(podCopy.Spec.Containers[0].Env[0].Name).To(Equal("test-env"))
-			Expect(podCopy.ObjectMeta.Generation).To(Equal(int64(2)))
+			Expect(podCopy.Generation).To(Equal(int64(2)))
 
 			err = mockClient.Update(context.TODO(), pod)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(pod.ObjectMeta.Generation).To(Equal(int64(2)))
+			Expect(pod.Generation).To(Equal(int64(2)))
 		})
 	})
 
@@ -328,7 +322,7 @@ var _ = Describe("[mock client]", func() {
 
 			err = mockClient.Status().Update(context.TODO(), pod)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(pod.ObjectMeta.Generation).To(Equal(int64(1)))
+			Expect(pod.Generation).To(Equal(int64(1)))
 
 			podCopy := &corev1.Pod{}
 			err = mockClient.Get(
@@ -338,7 +332,7 @@ var _ = Describe("[mock client]", func() {
 			)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(podCopy.Status.HostIP).To(Equal("foo"))
-			Expect(podCopy.ObjectMeta.Generation).To(Equal(int64(1)))
+			Expect(podCopy.Generation).To(Equal(int64(1)))
 		})
 	})
 
@@ -391,7 +385,7 @@ var _ = Describe("[mock client]", func() {
 			pod1 := createDummyPod()
 			pod2 := createDummyPod()
 			pod2.Name = "pod2"
-			pod2.ObjectMeta.Labels["app"] = "app2"
+			pod2.Labels["app"] = "app2"
 			pod3 := createDummyPod()
 			pod3.Name = "pod3"
 			pod3.Labels = nil
@@ -456,7 +450,7 @@ var _ = Describe("[mock client]", func() {
 	When("creating an event", func() {
 		It("should create the event", func() {
 			pod := createDummyPod()
-			pod.ObjectMeta.UID = uuid.NewUUID()
+			pod.UID = uuid.NewUUID()
 			mockClient.Event(pod, "Testing", "This is a test", "Test message")
 			events := &corev1.EventList{}
 			err := mockClient.List(context.TODO(), events)
@@ -466,7 +460,7 @@ var _ = Describe("[mock client]", func() {
 			Expect(events.Items[0].Name).To(HavePrefix("Testing-"))
 			Expect(events.Items[0].InvolvedObject.Namespace).To(Equal("default"))
 			Expect(events.Items[0].InvolvedObject.Name).To(Equal("pod1"))
-			Expect(events.Items[0].InvolvedObject.UID).To(Equal(pod.ObjectMeta.UID))
+			Expect(events.Items[0].InvolvedObject.UID).To(Equal(pod.UID))
 			Expect(events.Items[0].Type).To(Equal("Testing"))
 			Expect(events.Items[0].Reason).To(Equal("This is a test"))
 			Expect(events.Items[0].Message).To(Equal("Test message"))
@@ -539,7 +533,7 @@ var _ = Describe("[mock client]", func() {
 			Expect(events.Items[0].Reason).To(Equal("This is a test"))
 			Expect(events.Items[0].Message).To(Equal("Test message: 5"))
 			Expect(
-				events.Items[0].ObjectMeta.Annotations,
+				events.Items[0].Annotations,
 			).To(Equal(map[string]string{"anno": "value"}))
 		})
 	})
@@ -558,12 +552,10 @@ var _ = Describe("[mock client]", func() {
 
 					expectedReplicas := ptr.Deref(replicaSet.Spec.Replicas, 1)
 
-					for i := int32(0); i < expectedReplicas; i++ {
+					for i := range expectedReplicas {
 						err := client.Create(ctx, &corev1.Pod{
-							ObjectMeta: metav1.ObjectMeta{
-								Namespace: replicaSet.Namespace,
-								Name:      fmt.Sprintf("%s-%d", replicaSet.Name, i),
-							},
+							Namespace: replicaSet.Namespace,
+							Name:      fmt.Sprintf("%s-%d", replicaSet.Name, i),
 						})
 						_ = err
 					}
@@ -577,11 +569,9 @@ var _ = Describe("[mock client]", func() {
 			)
 
 			Expect(mockClient.Create(context.TODO(), &appsv1.ReplicaSet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "unicorn",
-				},
+				Name: "unicorn",
 				Spec: appsv1.ReplicaSetSpec{
-					Replicas: ptr.To[int32](expectedPods),
+					Replicas: new(expectedPods),
 				},
 			})).NotTo(HaveOccurred())
 		})
@@ -616,12 +606,10 @@ var _ = Describe("[mock client]", func() {
 
 				expectedReplicas := ptr.Deref(replicaSet.Spec.Replicas, 1)
 
-				for i := int32(0); i < expectedReplicas; i++ {
+				for i := range expectedReplicas {
 					err := client.Create(ctx, &corev1.Pod{
-						ObjectMeta: metav1.ObjectMeta{
-							Namespace: replicaSet.Namespace,
-							Name:      fmt.Sprintf("%s-%d", replicaSet.Name, i),
-						},
+						Namespace: replicaSet.Namespace,
+						Name:      fmt.Sprintf("%s-%d", replicaSet.Name, i),
 					})
 					_ = err
 				}
@@ -645,10 +633,8 @@ var _ = Describe("[mock client]", func() {
 				expectedReplicas := ptr.Deref(replicaSet.Spec.Replicas, 1)
 				for i := int32(len(podList.Items)); i < expectedReplicas; i++ {
 					err := client.Create(ctx, &corev1.Pod{
-						ObjectMeta: metav1.ObjectMeta{
-							Namespace: replicaSet.Namespace,
-							Name:      fmt.Sprintf("%s-%d", replicaSet.Name, i),
-						},
+						Namespace: replicaSet.Namespace,
+						Name:      fmt.Sprintf("%s-%d", replicaSet.Name, i),
 					})
 					_ = err
 				}
@@ -671,16 +657,14 @@ var _ = Describe("[mock client]", func() {
 			)
 
 			replicaSet := &appsv1.ReplicaSet{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "unicorn",
-				},
+				Name: "unicorn",
 				Spec: appsv1.ReplicaSetSpec{
-					Replicas: ptr.To[int32](expectedPods),
+					Replicas: new(expectedPods),
 				},
 			}
 			Expect(mockClient.Create(context.TODO(), replicaSet)).NotTo(HaveOccurred())
 
-			replicaSet.Spec.Replicas = ptr.To[int32](expectedPods + additionalPods)
+			replicaSet.Spec.Replicas = new(expectedPods + additionalPods)
 			Expect(mockClient.Update(context.TODO(), replicaSet)).NotTo(HaveOccurred())
 		})
 
@@ -704,6 +688,6 @@ var _ = Describe("[mock client]", func() {
 
 func sortPodsByName(pods *corev1.PodList) {
 	sort.Slice(pods.Items, func(i, j int) bool {
-		return pods.Items[i].ObjectMeta.Name < pods.Items[j].ObjectMeta.Name
+		return pods.Items[i].Name < pods.Items[j].Name
 	})
 }

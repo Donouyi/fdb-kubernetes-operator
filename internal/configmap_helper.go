@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,6 +23,7 @@ package internal
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 
 	fdbv1beta2 "github.com/FoundationDB/fdb-kubernetes-operator/v2/api/v1beta2"
@@ -37,6 +38,12 @@ func GetConfigMap(cluster *fdbv1beta2.FoundationDBCluster) (*corev1.ConfigMap, e
 	connectionString := cluster.Status.ConnectionString
 	data[fdbv1beta2.ClusterFileKey] = connectionString
 	data[fdbv1beta2.RunningVersionKey] = cluster.Status.RunningVersion
+
+	// Pods that always start the binary of the sidecar make use of a version that is never protocol compatible. See
+	// UseSharedBinaryLauncher for more information.
+	if cluster.UsePinnedMainContainerImage() {
+		data[fdbv1beta2.SharedBinaryVersionKey] = fdbv1beta2.SharedBinaryVersionValue
+	}
 
 	var caFile strings.Builder
 	for _, ca := range cluster.Spec.TrustedCAs {
@@ -124,9 +131,7 @@ func GetConfigMap(cluster *fdbv1beta2.FoundationDBCluster) (*corev1.ConfigMap, e
 	}
 
 	if cluster.Spec.ConfigMap != nil {
-		for k, v := range cluster.Spec.ConfigMap.Data {
-			data[k] = v
-		}
+		maps.Copy(data, cluster.Spec.ConfigMap.Data)
 	}
 
 	metadata := getConfigMapMetadata(cluster)

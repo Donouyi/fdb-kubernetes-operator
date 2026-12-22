@@ -1,18 +1,22 @@
 /*
-Copyright 2020-2026 FoundationDB project authors.
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-	http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-*/
+ * foundationdbcluster_types.go
+ *
+ * This source file is part of the FoundationDB open source project
+ *
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 
 package v1beta2
 
@@ -22,6 +26,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,7 +44,7 @@ import (
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:shortName=fdb
 // +kubebuilder:subresource:status
-// +kubebuilder:metadata:annotations="foundationdb.org/release=v2.28.0"
+// +kubebuilder:metadata:annotations="foundationdb.org/release=v2.41.0"
 // +kubebuilder:printcolumn:name="Generation",type="integer",JSONPath=".metadata.generation",description="Latest generation of the spec",priority=0
 // +kubebuilder:printcolumn:name="Reconciled",type="integer",JSONPath=".status.generations.reconciled",description="Last reconciled generation of the spec",priority=0
 // +kubebuilder:printcolumn:name="Available",type="boolean",JSONPath=".status.health.available",description="Database available",priority=0
@@ -47,6 +52,7 @@ import (
 // +kubebuilder:printcolumn:name="ReconciledProcessGroups",type="integer",JSONPath=".status.reconciledProcessGroups",description="Number of reconciled process groups",priority=1
 // +kubebuilder:printcolumn:name="DesiredProcessGroups",type="integer",JSONPath=".status.desiredProcessGroups",description="Desired number of process groups",priority=1
 // +kubebuilder:printcolumn:name="Version",type="string",JSONPath=".status.runningVersion",description="Running version",priority=0
+// +kubebuilder:printcolumn:name="MonitorVersion",type="string",JSONPath=".status.monitorVersion",description="Desired version of the main container image",priority=0
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 // +kubebuilder:storageversion
 // +kubebuilder:ac:generate=true
@@ -94,10 +100,6 @@ var (
 	// for the current setup but can be increased in the future.
 	MaxProcessGroupIDNum = 99999
 )
-
-func init() {
-	SchemeBuilder.Register(&FoundationDBCluster{}, &FoundationDBClusterList{})
-}
 
 // FoundationDBClusterSpec defines the desired state of a cluster.
 type FoundationDBClusterSpec struct {
@@ -309,6 +311,12 @@ type FoundationDBClusterStatus struct {
 	// currently running.
 	RunningVersion string `json:"runningVersion,omitempty"`
 
+	// MonitorVersion defines the desired version of the image of the main container, which runs fdb-kubernetes-monitor. This
+	// is the monitorVersion of the main container, or the version of the cluster if the monitorVersion is not set. The
+	// value is derived from the spec, it does not reflect the images of the running Pods, e.g. during a rolling update of
+	// the Pods or an upgrade of a cluster without a pinned main container image.
+	MonitorVersion string `json:"monitorVersion,omitempty"`
+
 	// ConnectionString defines the contents of the cluster file.
 	ConnectionString string `json:"connectionString,omitempty"`
 
@@ -395,6 +403,9 @@ type ProcessGroupStatus struct {
 	// FaultDomain represents the last seen fault domain from the cluster status. This can be used if a Pod or process
 	// is not running and would be missing in the cluster status.
 	FaultDomain FaultDomain `json:"faultDomain,omitempty"`
+	// Machine represents the last seen machine from the cluster status. This can be used if a Pod or process
+	// is not running and would be missing in the cluster status. The information is gathered from the locality information.
+	Machine Machine `json:"machine,omitempty"`
 }
 
 // String returns string representation.
@@ -436,9 +447,13 @@ func (processGroupStatus *ProcessGroupStatus) String() string {
 	return sb.String()
 }
 
-// FaultDomain represents the FaultDomain of a process group
+// FaultDomain represents the FaultDomain of a process group. This value is read from the zoneid locality.
 // +kubebuilder:validation:MaxLength=512
 type FaultDomain string
+
+// Machine represents the node (machine) of a process group. This value is read from the machineid locality.
+// +kubebuilder:validation:MaxLength=512
+type Machine string
 
 // ProcessGroupID represents the ID of the process group
 // +kubebuilder:validation:MaxLength=63
@@ -1319,8 +1334,7 @@ type FoundationDBClusterAutomationOptions struct {
 
 	// DeletionMode defines the deletion mode for this cluster. This can be
 	// PodUpdateModeNone, PodUpdateModeAll, PodUpdateModeZone or PodUpdateModeProcessGroup. The
-	// DeletionMode defines how Pods are deleted in order to update them or
-	// when they are removed.
+	// DeletionMode defines how Pods are deleted in order to update them.
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:Enum=All;Zone;ProcessGroup;None
 	// +kubebuilder:default:=Zone
@@ -1427,7 +1441,8 @@ type MaintenanceModeOptions struct {
 //     durationInSeconds: 3600 # Ensure the taint is present for at least 1 hour before replacing Pods on a node with this taint
 //
 // Setting durationInSeconds to the maximum of int64 will practically disable the taint key.
-// When a Node taint key matches both an exact TaintReplacementOption key and a wildcard key, the exact matched key will be used.
+// When a Node taint key matches both an exact TaintReplacementOption key and a wildcard key,
+// the exact matched key will be used if its ProcessClasses includes the process class.
 type TaintReplacementOption struct {
 	// Tainted key
 	// +kubebuilder:validation:MaxLength=256
@@ -1440,6 +1455,11 @@ type TaintReplacementOption struct {
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:Minimum=0
 	DurationInSeconds *int64 `json:"durationInSeconds,omitempty"`
+
+	// ProcessClasses restricts this option to the listed process classes.
+	// Omitted or empty means all classes.
+	// +listType=set
+	ProcessClasses []ProcessClass `json:"processClasses,omitempty"`
 }
 
 // AutomaticReplacementOptions controls options for automatically replacing
@@ -1723,6 +1743,10 @@ func (cluster *FoundationDBCluster) MinimumFaultDomains() int {
 
 // DesiredCoordinatorCount returns the number of coordinators to recruit for a cluster.
 func (cluster *FoundationDBCluster) DesiredCoordinatorCount() int {
+	// If one data hall is missing, we may not have 9 coordinator candidates. 5 is a safer choice.
+	if cluster.Spec.DatabaseConfiguration.RedundancyMode == RedundancyModeThreeDataHallFallback {
+		return 5
+	}
 	if cluster.Spec.DatabaseConfiguration.UsableRegions > 1 ||
 		cluster.Spec.DatabaseConfiguration.RedundancyMode == RedundancyModeThreeDataHall {
 		return 9
@@ -2120,7 +2144,7 @@ func (str *ConnectionString) String() string {
 // GenerateNewGenerationID builds a new generation ID
 func (str *ConnectionString) GenerateNewGenerationID() error {
 	id := strings.Builder{}
-	for i := 0; i < 32; i++ {
+	for range 32 {
 		err := id.WriteByte(alphanum[rand.IntN(len(alphanum))])
 		if err != nil {
 			return err
@@ -2241,6 +2265,18 @@ type ContainerOverrides struct {
 	// a container.
 	// +kubebuilder:validation:MaxItems=100
 	ImageConfigs []ImageConfig `json:"imageConfigs,omitempty"`
+
+	// MonitorVersion pins the FDB version of the image used for the main container, which runs fdb-kubernetes-monitor.
+	// The value must be a valid FDB version and selects the unified image tag for the main container. When set,
+	// the main container image does not change when spec.version changes, and fdbserver is run from the binaries
+	// staged by the sidecar whenever spec.version is not the version of the main container image. The image of the
+	// main container also contains fdbcli and other binaries of the pinned version, which can differ from the version
+	// of the running fdbserver. Only supported with the unified image type and ignored on the sidecar container.
+	// +kubebuilder:validation:Pattern:=(\d+)\.(\d+)\.(\d+)
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=254
+	// +optional
+	MonitorVersion *string `json:"monitorVersion,omitempty"`
 }
 
 // DesiredDatabaseConfiguration builds the database configuration for the
@@ -2328,6 +2364,17 @@ func (cluster *FoundationDBCluster) IsBeingUpgradedWithVersionIncompatibleVersio
 	return !runningVersion.IsProtocolCompatible(desiredVersion)
 }
 
+// UpdatesSidecarInPlace returns true if the sidecar image must be updated in-place for the ongoing upgrade. This is the
+// case for all version incompatible upgrades and for all upgrades if the main container image is pinned, because the
+// image of the main container doesn't change.
+func (cluster *FoundationDBCluster) UpdatesSidecarInPlace() bool {
+	if cluster.IsBeingUpgradedWithVersionIncompatibleVersion() {
+		return true
+	}
+
+	return cluster.PinnedImageDiffersFromVersion() && cluster.IsBeingUpgraded()
+}
+
 // VersionCompatibleUpgradeInProgress returns true if the cluster is currently being upgraded and the upgrade is to
 // a version compatible version.
 func (cluster *FoundationDBCluster) VersionCompatibleUpgradeInProgress() bool {
@@ -2353,19 +2400,11 @@ func (cluster *FoundationDBCluster) ProcessGroupIsBeingRemoved(processGroupID Pr
 		}
 	}
 
-	for _, id := range cluster.Spec.ProcessGroupsToRemove {
-		if id == processGroupID {
-			return true
-		}
+	if slices.Contains(cluster.Spec.ProcessGroupsToRemove, processGroupID) {
+		return true
 	}
 
-	for _, id := range cluster.Spec.ProcessGroupsToRemoveWithoutExclusion {
-		if id == processGroupID {
-			return true
-		}
-	}
-
-	return false
+	return slices.Contains(cluster.Spec.ProcessGroupsToRemoveWithoutExclusion, processGroupID)
 }
 
 // ShouldUseLocks determine whether we should use locks to coordinator global
@@ -2378,7 +2417,8 @@ func (cluster *FoundationDBCluster) ShouldUseLocks() bool {
 
 	return cluster.Spec.FaultDomain.ZoneCount > 1 ||
 		len(cluster.Spec.DatabaseConfiguration.Regions) > 1 ||
-		cluster.Spec.DatabaseConfiguration.RedundancyMode == RedundancyModeThreeDataHall
+		(cluster.Spec.DatabaseConfiguration.RedundancyMode == RedundancyModeThreeDataHall) ||
+		(cluster.Spec.DatabaseConfiguration.RedundancyMode == RedundancyModeThreeDataHallFallback)
 }
 
 // GetLockPrefix gets the prefix for the keys where we store locking
@@ -2569,6 +2609,15 @@ type LabelConfig struct {
 	// by the match labels.
 	// Deprecated: This setting will be removed in the next major release.
 	FilterOnOwnerReferences *bool `json:"filterOnOwnerReference,omitempty"`
+
+	// IncludePodTemplateGenerationLabel determines whether the operator stamps
+	// each Pod at creation time with the "foundationdb.org/pod-template-generation"
+	// label, a class-scoped hash of the rendered PodSpec. The label is intended
+	// for use with topologySpreadConstraints.matchLabelKeys so that a rolling
+	// update spreads the new pod generation independently of the old one. It is
+	// applied only when a Pod is created, so enabling it on an existing cluster
+	// populates the label gradually as Pods are recreated. Defaults to false.
+	IncludePodTemplateGenerationLabel *bool `json:"includePodTemplateGenerationLabel,omitempty"`
 }
 
 // PublicIPSource models options for how a pod gets its public IP.
@@ -2588,10 +2637,8 @@ func (clusterStatus *FoundationDBClusterStatus) AddServersPerDisk(
 	pClass ProcessClass,
 ) {
 	if pClass == ProcessClassStorage {
-		for _, curServersPerDisk := range clusterStatus.StorageServersPerDisk {
-			if curServersPerDisk == serversPerDisk {
-				return
-			}
+		if slices.Contains(clusterStatus.StorageServersPerDisk, serversPerDisk) {
+			return
 		}
 		clusterStatus.StorageServersPerDisk = append(
 			clusterStatus.StorageServersPerDisk,
@@ -2601,10 +2648,8 @@ func (clusterStatus *FoundationDBClusterStatus) AddServersPerDisk(
 	}
 
 	if pClass.SupportsMultipleLogServers() {
-		for _, curServersPerDisk := range clusterStatus.LogServersPerDisk {
-			if curServersPerDisk == serversPerDisk {
-				return
-			}
+		if slices.Contains(clusterStatus.LogServersPerDisk, serversPerDisk) {
+			return
 		}
 		clusterStatus.LogServersPerDisk = append(clusterStatus.LogServersPerDisk, serversPerDisk)
 	}
@@ -2690,6 +2735,13 @@ func (cluster *FoundationDBCluster) GetClassCandidatePriority(pClass ProcessClas
 // when determining if a resource is related to this cluster.
 func (cluster *FoundationDBCluster) ShouldFilterOnOwnerReferences() bool {
 	return ptr.Deref(cluster.Spec.LabelConfig.FilterOnOwnerReferences, false)
+}
+
+// ShouldIncludePodTemplateGenerationLabel returns whether the cluster wants
+// Pods to be labeled with a content hash of their canonical rendered PodSpec
+// under PodTemplateGenerationLabel. Defaults to false.
+func (cluster *FoundationDBCluster) ShouldIncludePodTemplateGenerationLabel() bool {
+	return ptr.Deref(cluster.Spec.LabelConfig.IncludePodTemplateGenerationLabel, false)
 }
 
 // SkipProcessGroup checks if a ProcessGroupStatus should be skipped during reconciliation.
@@ -3005,6 +3057,75 @@ func (cluster *FoundationDBCluster) UseUnifiedImage() bool {
 	}
 
 	return true
+}
+
+// GetMonitorVersion returns the pinned version of the main container image or an empty string if the main container
+// image is not pinned.
+func (cluster *FoundationDBCluster) GetMonitorVersion() string {
+	return ptr.Deref(cluster.Spec.MainContainer.MonitorVersion, "")
+}
+
+// GetMonitorVersionOrDefault returns the pinned version of the main container image or the version of the cluster, if
+// the main container image is not pinned.
+func (cluster *FoundationDBCluster) GetMonitorVersionOrDefault() string {
+	if monitorVersion := cluster.GetMonitorVersion(); monitorVersion != "" {
+		return monitorVersion
+	}
+
+	return cluster.Spec.Version
+}
+
+// MonitorSupportsSharedBinaryConfig returns true if the main container image is pinned and the monitor in the main
+// container supports the UseSharedBinary option in the process configuration. Older versions ignore the option, which
+// means that the operator must not rely on the option for those versions. The annotation
+// DisableSharedBinaryConfigAnnotation on the cluster disables the use of the option.
+func (cluster *FoundationDBCluster) MonitorSupportsSharedBinaryConfig() bool {
+	if !cluster.UsePinnedMainContainerImage() {
+		return false
+	}
+
+	// The option can be disabled with an annotation on the cluster. An invalid value is ignored.
+	disabled, err := strconv.ParseBool(cluster.Annotations[DisableSharedBinaryConfigAnnotation])
+	if err == nil && disabled {
+		return false
+	}
+
+	monitorVersion, err := ParseFdbVersion(cluster.GetMonitorVersion())
+	if err != nil {
+		return false
+	}
+
+	return monitorVersion.SupportsSharedBinaryConfig()
+}
+
+// UsePinnedMainContainerImage returns true if the main container image is pinned to a fixed version that doesn't
+// change with the FDB version. This is only supported for the unified image.
+func (cluster *FoundationDBCluster) UsePinnedMainContainerImage() bool {
+	return cluster.UseUnifiedImage() && cluster.GetMonitorVersion() != ""
+}
+
+// PinnedImageDiffersFromVersion returns true if the main container image is pinned to a version that is different from
+// the version of the cluster. In this case upgrades are performed in-place, because the image of the main container
+// doesn't change. If the pinned version is changed to the new version of the cluster, the cluster is upgraded like a
+// cluster without a pinned image.
+func (cluster *FoundationDBCluster) PinnedImageDiffersFromVersion() bool {
+	return cluster.UsePinnedMainContainerImage() && !cluster.MonitorVersionEqualsVersion()
+}
+
+// MonitorVersionEqualsVersion returns true if the pinned version of the main container image is equal to the version of
+// the cluster.
+func (cluster *FoundationDBCluster) MonitorVersionEqualsVersion() bool {
+	monitorVersion, err := ParseFdbVersion(cluster.GetMonitorVersion())
+	if err != nil {
+		return false
+	}
+
+	version, err := ParseFdbVersion(cluster.Spec.Version)
+	if err != nil {
+		return false
+	}
+
+	return monitorVersion.Equal(version)
 }
 
 // DesiredImageType returns the desired image type that should be used.
@@ -3330,9 +3451,11 @@ func (cluster *FoundationDBCluster) GetCrashLoopContainerProcessGroups() map[str
 	return crashLoopTargets
 }
 
-// Validate checks if all settings in the cluster are valid, if not and error will be returned. If multiple issues are
-// found all of them will be returned in a single error.
-func (cluster *FoundationDBCluster) Validate() error {
+// Validate checks if all settings in the FoundationDBCluster are valid, if not an error will be returned.
+// If multiple issues are found all of them will be returned in a single error.
+func (cluster *FoundationDBCluster) Validate(
+	allowedPodModifications *AllowedPodModifications,
+) error {
 	var validations []string
 
 	// Check if the provided storage engine is valid for the defined FDB version.
@@ -3398,11 +3521,64 @@ func (cluster *FoundationDBCluster) Validate() error {
 		)
 	}
 
+	validations = append(validations, cluster.validateMonitorVersion()...)
+
+	// Verify if any of the user provided pod specs contains forbidden modifications.
+	for processClass, settings := range cluster.Spec.Processes {
+		if settings.PodTemplate == nil {
+			continue
+		}
+
+		err = PodSpecIsSanitized(&settings.PodTemplate.Spec, allowedPodModifications)
+		if err != nil {
+			validations = append(
+				validations,
+				fmt.Sprintf(
+					"Forbidden PodSpec for %s: %s",
+					processClass,
+					err,
+				),
+			)
+		}
+	}
+
 	if len(validations) == 0 {
 		return nil
 	}
 
 	return errors.New(strings.Join(validations, ", "))
+}
+
+// validateMonitorVersion validates the pinned main container image version and returns all found issues.
+func (cluster *FoundationDBCluster) validateMonitorVersion() []string {
+	if cluster.Spec.SidecarContainer.MonitorVersion != nil {
+		return []string{"monitorVersion is not supported for the sidecar container"}
+	}
+
+	if cluster.Spec.MainContainer.MonitorVersion == nil {
+		return nil
+	}
+
+	if !cluster.UseUnifiedImage() {
+		return []string{"monitorVersion is only supported with the unified image type"}
+	}
+
+	monitorVersion, err := ParseFdbVersion(cluster.GetMonitorVersion())
+	if err != nil {
+		return []string{fmt.Sprintf("monitorVersion is not a valid version: %s", err.Error())}
+	}
+
+	if !monitorVersion.IsSupported() {
+		return []string{
+			fmt.Sprintf(
+				"monitorVersion: %s is not supported, minimum supported version is: %s",
+				monitorVersion.String(),
+				Versions.MinimumVersion.String(),
+			),
+		}
+	}
+
+	return nil
 }
 
 // IsTaintFeatureDisabled return true if operator is configured to not replace Pods tainted Nodes OR

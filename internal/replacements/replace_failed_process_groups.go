@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -194,7 +194,8 @@ func ReplaceFailedProcessGroups(
 			logger.Info(
 				"Skip process group that is in maintenance zone",
 				"processGroupID", processGroup.ProcessGroupID,
-				"maintenance zone", processGroup.FaultDomain)
+				"maintenance zone", processGroup.FaultDomain,
+				"machine", processGroup.Machine)
 			continue
 		}
 
@@ -222,7 +223,8 @@ func ReplaceFailedProcessGroups(
 				logger.Info(
 					"Skip process group with missing address",
 					"processGroupID", processGroup.ProcessGroupID,
-					"failureTime", time.Unix(failureTime, 0).UTC().String())
+					"failureTime", time.Unix(failureTime, 0).UTC().String(),
+					"machine", processGroup.Machine)
 				continue
 			}
 
@@ -233,7 +235,8 @@ func ReplaceFailedProcessGroups(
 			logger.Info(
 				"Replace process group with missing address",
 				"processGroupID", processGroup.ProcessGroupID,
-				"failureTime", time.Unix(failureTime, 0).UTC().String())
+				"failureTime", time.Unix(failureTime, 0).UTC().String(),
+				"machine", processGroup.Machine)
 		}
 
 		// We are not allowed to replace additional process groups.
@@ -254,6 +257,8 @@ func ReplaceFailedProcessGroups(
 				failureCondition,
 				"faultDomain",
 				processGroup.FaultDomain,
+				"machine",
+				processGroup.Machine,
 				"reason",
 				fmt.Sprintf(
 					"automatic replacement detected failure time: %s",
@@ -271,6 +276,8 @@ func ReplaceFailedProcessGroups(
 			failureCondition,
 			"faultDomain",
 			processGroup.FaultDomain,
+			"machine",
+			processGroup.Machine,
 			"reason",
 			fmt.Sprintf(
 				"automatic replacement detected failure time: %s",

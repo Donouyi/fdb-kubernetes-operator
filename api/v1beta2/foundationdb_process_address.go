@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2022 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,7 +24,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -101,9 +101,7 @@ func (address ProcessAddress) SortedFlags() []string {
 		}
 	}
 
-	sort.Slice(flags, func(i int, j int) bool {
-		return flags[i] < flags[j]
-	})
+	slices.Sort(flags)
 
 	return flags
 }
@@ -139,10 +137,11 @@ func ProcessAddressesStringWithoutFlags(pAddrs []ProcessAddress, sep string) str
 	return sb.String()
 }
 
-// UnmarshalJSON defines the parsing method for the ProcessAddress field from JSON to struct
-func (address *ProcessAddress) UnmarshalJSON(data []byte) error {
-	trimmed := strings.Trim(string(data), "\"")
-	parsedAddr, err := ParseProcessAddress(trimmed)
+// UnmarshalText defines the parsing method for the ProcessAddress field from its string representation. Implementing
+// the text interface instead of UnmarshalJSON makes sure the encoding/json and encoding/json/v2 packages only pass
+// valid JSON strings (already unescaped) to this method.
+func (address *ProcessAddress) UnmarshalText(data []byte) error {
+	parsedAddr, err := ParseProcessAddress(string(data))
 	if err != nil {
 		return err
 	}
@@ -152,9 +151,9 @@ func (address *ProcessAddress) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// MarshalJSON defines the parsing method for the ProcessAddress field from struct to JSON
-func (address ProcessAddress) MarshalJSON() ([]byte, error) {
-	return []byte(fmt.Sprintf("\"%s\"", address.String())), nil
+// MarshalText defines the marshalling method for the ProcessAddress field from struct to its string representation.
+func (address ProcessAddress) MarshalText() ([]byte, error) {
+	return []byte(address.String()), nil
 }
 
 // ParseProcessAddress parses a structured address from its string
@@ -165,8 +164,8 @@ func ParseProcessAddress(address string) (ProcessAddress, error) {
 		return result, fmt.Errorf("cannot parse empty address")
 	}
 
-	if strings.HasSuffix(address, "(fromHostname)") {
-		address = strings.TrimSuffix(address, "(fromHostname)")
+	if before, ok := strings.CutSuffix(address, "(fromHostname)"); ok {
+		address = before
 		result.FromHostname = true
 	}
 

@@ -84,6 +84,65 @@ spec:
 - Once completed, one-time backups will not restart automatically
 - The backup status will show `restorable: true` when finished
 
+## Backup Tags
+
+FoundationDB supports running multiple concurrent backups for the same cluster by using different backup tags.
+Each tag identifies an independent backup stream with its own destination URL and snapshot schedule.
+
+The operator exposes this through the `tag` field in the backup spec.
+If omitted, the tag defaults to `"default"`, which matches the behaviour of the `fdbbackup` CLI when no `-t` flag is given.
+
+```yaml
+apiVersion: apps.foundationdb.org/v1beta2
+kind: FoundationDBBackup
+metadata:
+  name: sample-cluster-hourly
+spec:
+  version: 7.1.26
+  clusterName: sample-cluster
+  tag: hourly
+  snapshotPeriodSeconds: 3600  # 1 hour
+  blobStoreConfiguration:
+    accountName: account@object-store.example:443
+```
+
+To run a second, independent backup of the same cluster, create a second `FoundationDBBackup` resource with a different tag and a different destination:
+
+```yaml
+apiVersion: apps.foundationdb.org/v1beta2
+kind: FoundationDBBackup
+metadata:
+  name: sample-cluster-daily
+spec:
+  version: 7.1.26
+  clusterName: sample-cluster
+  tag: daily
+  snapshotPeriodSeconds: 86400  # 1 day
+  blobStoreConfiguration:
+    accountName: account@object-store.example:443
+    backupName: sample-cluster-daily
+```
+
+**Important constraints:**
+
+- The `tag` field is **immutable** after the resource is created. To change a tag, stop and delete the existing `FoundationDBBackup` resource and create a new one with the desired tag.
+- Tags are scoped to a cluster — two `FoundationDBBackup` resources targeting the same cluster must use different tags, otherwise they will conflict.
+- The active tag is reflected in `status.backupDetails.tag`.
+
+**Warning — pause and resume are cluster-wide operations**
+
+`fdbbackup pause` and `fdbbackup resume` act on all backup agents for the entire cluster, regardless of tag.
+The confirmation message from FDB ("All backup agents have been paused/resumed") reflects this: there is no per-tag pause.
+
+This has a critical consequence when running multiple `FoundationDBBackup` resources against the same cluster: **all resources must have the same `backupState`**.
+If one resource has `backupState: Paused` and another has no state (running), the operator will pause the agents on behalf of the first resource and immediately resume them on behalf of the second, then pause again — an infinite reconciliation loop.
+
+Always keep `backupState` in sync across all `FoundationDBBackup` resources that target the same cluster.
+
+**Warning — a single deployment will be created**
+
+The operator will create a single `Deployment` for the backup agents if you are using multiple tags, ensure that the `agentCount` matches to prevent the operator to be stuck in a up-scale and down-scale loop.
+
 ## Example Continuous Backup
 
 This is a sample configuration for running a continuous backup of a cluster.
@@ -198,7 +257,7 @@ You will need to expose the password or account key for the object store account
 
 ## Configuring additional URL parameters
 
-FoundationDB supports [URL parameters](https://apple.github.io/foundationdb/backups.html#backup-urls) those can be specified as a `map[string]string` in the `blobStoreConfiguration`.
+FoundationDB supports [URL parameters](https://apple.github.io/foundationdb/backups.html#backup-urls) those can be specified as a list of `key=value` strings in the `urlParameters` field of the `blobStoreConfiguration`.
 
 If you want to disable the secure connection e.g. for testing you can set the `secure_connection` to `0`:
 
@@ -215,6 +274,25 @@ spec:
     urlParameters:
     - "secure_connection=0"
 ```
+
+### How URL parameters are handled
+
+* **Values are passed verbatim.** The operator doesn't percent-encode the parameters, because FoundationDB doesn't URL-decode them and reports the URL back unchanged. Only the first `=` splits the key from the value, so a value can contain further `=` characters.
+* **Unsupported characters are rejected.** A value must not contain `&`, `#` or whitespace, as those would change the structure of the URL. The operator returns an error when it builds the URL.
+* **`header` can be repeated.** Custom headers use the format `header=<name>:<value>` and each entry is added to the URL in the order it is defined. FoundationDB sends different header names as separate headers and joins repeated values of the same name with a comma:
+
+  ```yaml
+  urlParameters:
+  - "secure_connection=1"
+  - "header=x-amz-storage-class:STANDARD_IA"
+  - "header=x-amz-meta-team:storage"
+  ```
+
+* **All other parameters use the last value.** If a parameter other than `header` is set multiple times, only the last value is used and the operator logs a message with the duplicated parameter names.
+* **`bucket` is not allowed.** Set the bucket with `blobStoreConfiguration.bucket`. A `bucket=` entry in `urlParameters` is rejected by validation.
+* **The URL is generated deterministically.** The operator sorts the parameters by name (repeated `header` entries keep their order), so the order of different parameters in the spec doesn't change the URL. The operator compares the generated URL with the URL FoundationDB reports for the running backup and runs `fdbbackup modify` if they differ, e.g. when the backup was started with a different URL.
+
+If you changed `urlParameters` of a running continuous backup, the operator runs `fdbbackup modify` to apply the new URL. One-time backups are never modified, as `fdbbackup modify` only supports continuous backups.
 
 ## Configuring the Operator
 

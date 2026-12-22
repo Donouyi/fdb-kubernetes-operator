@@ -1,9 +1,9 @@
 /*
- * foundationdb_custom_parameters.go
+ * foundationdb_custom_parameter.go
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021-2022 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -39,7 +39,7 @@ func (customParameters FoundationDBCustomParameters) GetKnobsForBackupRestoreCLI
 	args := make([]string, 0, len(customParameters))
 
 	for _, arg := range customParameters {
-		parameterName := strings.Split(string(arg), "=")[0]
+		parameterName, _, _ := strings.Cut(string(arg), "=")
 		parameterName = strings.TrimSpace(parameterName)
 
 		// Ignore all `locality` parameters, those can be used by the backup_agent but not the fabbackup command
@@ -87,7 +87,7 @@ func (customParameters FoundationDBCustomParameters) ValidateCustomParametersWit
 	violations := make([]string, 0)
 
 	for _, parameter := range customParameters {
-		parameterName := strings.Split(string(parameter), "=")[0]
+		parameterName, _, _ := strings.Cut(string(parameter), "=")
 		parameterName = strings.TrimSpace(parameterName)
 
 		if _, ok := parameters[parameterName]; !ok {

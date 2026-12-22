@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2022 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -37,6 +37,18 @@ func GetFilterConditions(
 		return map[fdbv1beta2.ProcessGroupConditionType]bool{
 			fdbv1beta2.IncorrectCommandLine:  true,
 			fdbv1beta2.IncorrectSidecarImage: false,
+			fdbv1beta2.IncorrectConfigMap:    false,
+		}
+	}
+
+	// If the main container image is pinned, the processes can only be restarted after the sidecar image is updated and
+	// the new binary is staged. Otherwise, the processes would be restarted with the old binary.
+	if cluster.UpdatesSidecarInPlace() {
+		return map[fdbv1beta2.ProcessGroupConditionType]bool{
+			fdbv1beta2.IncorrectCommandLine:  true,
+			fdbv1beta2.IncorrectPodSpec:      false,
+			fdbv1beta2.IncorrectSidecarImage: false,
+			fdbv1beta2.SidecarUnreachable:    false,
 			fdbv1beta2.IncorrectConfigMap:    false,
 		}
 	}

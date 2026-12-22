@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2020-2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -30,13 +30,10 @@ import (
 	"syscall"
 	"time"
 
-	"k8s.io/utils/ptr"
-
 	"github.com/FoundationDB/fdb-kubernetes-operator/v2/pkg/fdbadminclient"
 	"github.com/FoundationDB/fdb-kubernetes-operator/v2/pkg/podmanager"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/uuid"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -53,6 +50,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -132,6 +130,9 @@ type FoundationDBClusterReconciler struct {
 	// MinimumUptimeForConfigurationChanges defines the minimum uptime for the cluster before configuration changes
 	// are allowed.
 	MinimumUptimeForConfigurationChanges time.Duration
+	// MaxReconcileErrorBackoff defines the maximum delay before the controller retries a reconciliation that returned
+	// an error. If zero, the controller-runtime default is used. A negative value is rejected.
+	MaxReconcileErrorBackoff time.Duration
 
 	// MinimumRecoveryTimeForInclusion defines the duration in seconds that a cluster must be up
 	// before new inclusions are allowed. The operator issuing frequent inclusions in a short time window
@@ -153,6 +154,10 @@ type FoundationDBClusterReconciler struct {
 	MinimumAgeForTerminalPodDeletion time.Duration
 	// Defines the threshold for the high run loop busy condition, the default is 1.0.
 	HighRunLoopBusyThreshold float64
+	// AllowedPodModifications defines the pod modification that are allowed for the user provided configuration. If a field
+	// is unset in AllowedPodModifications, we allow everything to not break the current setups. In a new major release we could
+	// change this and enforce that fields are only allowed to change if the according AllowedPodModifications is set.
+	AllowedPodModifications *fdbv1beta2.AllowedPodModifications
 }
 
 // NewFoundationDBClusterReconciler creates a new FoundationDBClusterReconciler with defaults.
@@ -222,7 +227,7 @@ func (r *FoundationDBClusterReconciler) Reconcile(
 		return ctrl.Result{}, err
 	}
 
-	err = cluster.Validate()
+	err = cluster.Validate(r.AllowedPodModifications)
 	if err != nil {
 		r.Recorder.Event(cluster, corev1.EventTypeWarning, "ClusterSpec not valid", err.Error())
 		return ctrl.Result{}, fmt.Errorf("ClusterSpec is not valid: %w", err)
@@ -268,6 +273,8 @@ func (r *FoundationDBClusterReconciler) Reconcile(
 				"error",
 				err.Error(),
 			)
+			// Remember the failure, to prevent that every sub-reconciler tries to fetch the status again.
+			ctx = contextWithStatusFetchError(ctx, err)
 			// In our e2e test cases we have observed cases where the operator got stuck fetching the latest machine-readable status from a cluster
 			// when all coordinator pods got restarted. This only happens when DNS entries are used in the connection string (otherwise the operator
 			// will be stuck). During testing we observed that restarting the operator process resolved the issue.
@@ -335,7 +342,7 @@ func (r *FoundationDBClusterReconciler) Reconcile(
 		}
 	}
 
-	originalGeneration := cluster.ObjectMeta.Generation
+	originalGeneration := cluster.Generation
 	normalizedSpec := cluster.Spec.DeepCopy()
 	var delayedRequeueDuration time.Duration
 	var delayedRequeue bool
@@ -398,6 +405,38 @@ func (r *FoundationDBClusterReconciler) Reconcile(
 	return ctrl.Result{}, nil
 }
 
+// statusFetchErrorKey is the context key under which the error of a failed machine-readable status fetch is stored.
+type statusFetchErrorKey struct{}
+
+// contextWithStatusFetchError returns a context that carries the error of a failed status fetch. If the status was
+// cached for the reconciliation loop and the fetch failed, the sub-reconcilers use this error instead of fetching the
+// status again, which would be expected to fail (and block for the full timeout) as well.
+func contextWithStatusFetchError(ctx context.Context, err error) context.Context {
+	return context.WithValue(ctx, statusFetchErrorKey{}, err)
+}
+
+// statusFetchErrorFromContext returns the error of the failed status fetch, if the status fetch failed and the status
+// is cached for this reconciliation loop.
+func statusFetchErrorFromContext(ctx context.Context) error {
+	err, _ := ctx.Value(statusFetchErrorKey{}).(error)
+
+	return err
+}
+
+// getDatabaseStatus fetches the machine-readable status. If the status was cached for this reconciliation loop and the
+// fetch of the cached status failed, the error of the failed fetch is returned without querying the cluster again.
+func getDatabaseStatus(
+	ctx context.Context,
+	adminClient fdbadminclient.AdminClient,
+) (*fdbv1beta2.FoundationDBStatus, error) {
+	err := statusFetchErrorFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return adminClient.GetStatus()
+}
+
 // runClusterSubReconciler will start the subReconciler and will log the duration of the subReconciler.
 func runClusterSubReconciler(
 	ctx context.Context,
@@ -450,6 +489,11 @@ func (r *FoundationDBClusterReconciler) SetupWithManager(
 		return err
 	}
 
+	options, err := r.controllerOptions(maxConcurrentReconciles)
+	if err != nil {
+		return err
+	}
+
 	// Only react on generation changes or annotation changes and only watch
 	// resources with the provided label selector.
 	// We cannot use the WithEventFilter method as that would also add the predicate to the node watch.
@@ -464,9 +508,7 @@ func (r *FoundationDBClusterReconciler) SetupWithManager(
 	))
 
 	managerBuilder := ctrl.NewControllerManagedBy(mgr).
-		WithOptions(controller.Options{
-			MaxConcurrentReconciles: maxConcurrentReconciles},
-		).
+		WithOptions(options).
 		For(&fdbv1beta2.FoundationDBCluster{}, globalPredicate).
 		Owns(&corev1.Pod{}, globalPredicate).
 		Owns(&corev1.PersistentVolumeClaim{}, globalPredicate).
@@ -490,6 +532,32 @@ func (r *FoundationDBClusterReconciler) SetupWithManager(
 	}
 
 	return managerBuilder.Complete(r)
+}
+
+// controllerOptions returns the options for the FoundationDBCluster controller.
+func (r *FoundationDBClusterReconciler) controllerOptions(
+	maxConcurrentReconciles int,
+) (controller.Options, error) {
+	if r.MaxReconcileErrorBackoff < 0 {
+		return controller.Options{}, fmt.Errorf(
+			"max reconcile error backoff must not be negative, got %s",
+			r.MaxReconcileErrorBackoff,
+		)
+	}
+
+	options := controller.Options{
+		MaxConcurrentReconciles: maxConcurrentReconciles,
+	}
+
+	if r.MaxReconcileErrorBackoff > 0 {
+		// This is the controller-runtime default rate limiter for the priority queue, with a lower maximum delay.
+		options.RateLimiter = workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](
+			5*time.Millisecond,
+			r.MaxReconcileErrorBackoff,
+		)
+	}
+
+	return options, nil
 }
 
 // // MapFunc is the signature required for enqueueing requests from a generic function.
@@ -543,10 +611,8 @@ func (r *FoundationDBClusterReconciler) findFoundationDBClusterForNode(
 		logger.V(1).
 			Info("Processing findFoundationDBClusterForNode, found cluster that needs an update", "triggeringPod", item.Name, "clusterName", clusterName)
 		requests = append(requests, reconcile.Request{
-			NamespacedName: types.NamespacedName{
-				Name:      clusterName,
-				Namespace: item.GetNamespace(),
-			},
+			Name:      clusterName,
+			Namespace: item.GetNamespace(),
 		})
 	}
 
@@ -583,7 +649,7 @@ func (r *FoundationDBClusterReconciler) updatePodDynamicConf(
 	if err != nil {
 		currentPodIPFamily = nil
 	} else {
-		currentPodIPFamily = ptr.To(currentIPFamily)
+		currentPodIPFamily = new(currentIPFamily)
 	}
 
 	var expectedConf string
@@ -767,15 +833,11 @@ func (r *FoundationDBClusterReconciler) updateOrApply(
 		// support for server side apply which should be enough for the status use case. The controller runtime added
 		// support for typed ApplyConfiguration, we could transition this setup to make use of the typed ApplyConfiguration.
 		patch := &fdbv1beta2.FoundationDBCluster{
-			TypeMeta: metav1.TypeMeta{
-				Kind:       cluster.Kind,
-				APIVersion: cluster.APIVersion,
-			},
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      cluster.Name,
-				Namespace: cluster.Namespace,
-			},
-			Status: cluster.Status,
+			Kind:       cluster.Kind,
+			APIVersion: cluster.APIVersion,
+			Name:       cluster.Name,
+			Namespace:  cluster.Namespace,
+			Status:     cluster.Status,
 		}
 
 		return applyResource(ctx, r, patch)

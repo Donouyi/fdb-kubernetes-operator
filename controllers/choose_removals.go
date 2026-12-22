@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2019-2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -71,7 +71,7 @@ func (c chooseRemovals) reconcile(
 			_ = adminClient.Close()
 		}()
 
-		status, err = adminClient.GetStatus()
+		status, err = getDatabaseStatus(ctx, adminClient)
 		if err != nil {
 			return &requeue{curError: err, delayedRequeue: true}
 		}
@@ -122,7 +122,7 @@ func (c chooseRemovals) reconcile(
 				cluster,
 				processClassLocality,
 				desiredCount,
-				locality.ProcessSelectionConstraint{},
+				locality.ShrinkSelectionConstraint(cluster),
 			)
 			if err != nil {
 				return &requeue{curError: err, delayedRequeue: true}

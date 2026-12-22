@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2019-2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,7 +25,7 @@ import (
 	"fmt"
 	"time"
 
-	"k8s.io/utils/ptr"
+	"github.com/FoundationDB/fdb-kubernetes-operator/v2/internal/errors"
 
 	fdbv1beta2 "github.com/FoundationDB/fdb-kubernetes-operator/v2/api/v1beta2"
 	"github.com/FoundationDB/fdb-kubernetes-operator/v2/internal"
@@ -35,8 +35,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrlClient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 var _ = Describe("remove_process_groups", func() {
@@ -105,11 +105,97 @@ var _ = Describe("remove_process_groups", func() {
 			})
 		})
 
+		When("removing a stateless process group with degraded fault tolerance", func() {
+			var removedProcessGroup *fdbv1beta2.ProcessGroupStatus
+
+			BeforeEach(func() {
+				for _, processGroup := range cluster.Status.ProcessGroups {
+					if processGroup.ProcessClass.IsStateless() {
+						removedProcessGroup = processGroup
+						break
+					}
+				}
+				Expect(removedProcessGroup).NotTo(BeNil())
+				marked, processGroup := fdbv1beta2.MarkProcessGroupForRemoval(
+					cluster.Status.ProcessGroups,
+					removedProcessGroup.ProcessGroupID,
+					removedProcessGroup.ProcessClass,
+					removedProcessGroup.Addresses[0],
+				)
+				Expect(marked).To(BeTrue())
+				Expect(processGroup).To(BeNil())
+
+				adminClient, err := mock.NewMockAdminClientUncast(cluster, k8sClient)
+				Expect(err).NotTo(HaveOccurred())
+				for _, address := range removedProcessGroup.Addresses {
+					adminClient.ExcludedAddresses[address] = fdbv1beta2.None{}
+				}
+				adminClient.TeamTracker = []fdbv1beta2.FoundationDBStatusTeamTracker{
+					{
+						Primary: true,
+						State: fdbv1beta2.FoundationDBStatusDataState{
+							Healthy:              false,
+							MinReplicasRemaining: 1,
+						},
+					},
+				}
+			})
+
+			It("should remove the stateless process group", func() {
+				Expect(result).To(BeNil())
+				include, err := confirmRemoval(
+					context.Background(),
+					globalControllerLogger,
+					clusterReconciler,
+					cluster,
+					removedProcessGroup,
+				)
+				Expect(err).To(BeNil())
+				Expect(include).To(BeTrue())
+			})
+
+			When("the cluster is not available", func() {
+				BeforeEach(func() {
+					adminClient, err := mock.NewMockAdminClientUncast(cluster, k8sClient)
+					Expect(err).NotTo(HaveOccurred())
+					adminClient.FrozenStatus = &fdbv1beta2.FoundationDBStatus{
+						Client: fdbv1beta2.FoundationDBStatusLocalClientInfo{
+							DatabaseStatus: fdbv1beta2.FoundationDBStatusClientDBStatus{
+								Available: false,
+							},
+						},
+					}
+				})
+
+				It("should not remove the stateless process group", func() {
+					Expect(result).NotTo(BeNil())
+					include, err := confirmRemoval(
+						context.Background(),
+						globalControllerLogger,
+						clusterReconciler,
+						cluster,
+						removedProcessGroup,
+					)
+					Expect(err).NotTo(BeNil())
+					Expect(errors.IsResourceNotDeleted(err)).To(BeTrue())
+					Expect(include).To(BeFalse())
+				})
+			})
+		})
+
 		When("removing a process group", func() {
 			var removedProcessGroup *fdbv1beta2.ProcessGroupStatus
 
 			BeforeEach(func() {
-				removedProcessGroup = cluster.Status.ProcessGroups[0]
+				// Use a storage process group, as removals of stateless process groups are not blocked by a degraded
+				// fault tolerance.
+				for _, processGroup := range cluster.Status.ProcessGroups {
+					if processGroup.ProcessClass == fdbv1beta2.ProcessClassStorage {
+						removedProcessGroup = processGroup
+						break
+					}
+				}
+				Expect(removedProcessGroup).NotTo(BeNil())
 				marked, processGroup := fdbv1beta2.MarkProcessGroupForRemoval(
 					cluster.Status.ProcessGroups,
 					removedProcessGroup.ProcessGroupID,
@@ -154,7 +240,7 @@ var _ = Describe("remove_process_groups", func() {
 						removedProcessGroup,
 					)
 					Expect(err).NotTo(BeNil())
-					Expect(internal.IsResourceNotDeleted(err)).To(BeTrue())
+					Expect(errors.IsResourceNotDeleted(err)).To(BeTrue())
 					Expect(include).To(BeFalse())
 				})
 			})
@@ -162,10 +248,8 @@ var _ = Describe("remove_process_groups", func() {
 			When("the Pod doesn't exist", func() {
 				BeforeEach(func() {
 					Expect(k8sClient.Delete(context.Background(), &corev1.Pod{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      removedProcessGroup.GetPodName(cluster),
-							Namespace: cluster.Namespace,
-						}})).NotTo(HaveOccurred())
+						Name:      removedProcessGroup.GetPodName(cluster),
+						Namespace: cluster.Namespace})).NotTo(HaveOccurred())
 				})
 
 				It("should successfully remove that process group", func() {
@@ -208,8 +292,9 @@ var _ = Describe("remove_process_groups", func() {
 							{
 								Primary: true,
 								State: fdbv1beta2.FoundationDBStatusDataState{
-									Healthy:              false,
-									MinReplicasRemaining: 2,
+									Healthy: false,
+									// The cluster uses double replication and one shard is down.
+									MinReplicasRemaining: 1,
 								},
 							},
 						}
@@ -229,7 +314,7 @@ var _ = Describe("remove_process_groups", func() {
 							removedProcessGroup,
 						)
 						Expect(err).NotTo(BeNil())
-						Expect(internal.IsResourceNotDeleted(err)).To(BeTrue())
+						Expect(errors.IsResourceNotDeleted(err)).To(BeTrue())
 						Expect(include).To(BeFalse())
 					})
 				})
@@ -261,7 +346,7 @@ var _ = Describe("remove_process_groups", func() {
 							removedProcessGroup,
 						)
 						Expect(err).NotTo(BeNil())
-						Expect(internal.IsResourceNotDeleted(err)).To(BeTrue())
+						Expect(errors.IsResourceNotDeleted(err)).To(BeTrue())
 						Expect(include).To(BeFalse())
 					})
 				})
@@ -293,7 +378,7 @@ var _ = Describe("remove_process_groups", func() {
 								removedProcessGroup,
 							)
 							Expect(err).NotTo(BeNil())
-							Expect(internal.IsResourceNotDeleted(err)).To(BeTrue())
+							Expect(errors.IsResourceNotDeleted(err)).To(BeTrue())
 							Expect(include).To(BeFalse())
 						},
 					)
@@ -335,6 +420,14 @@ var _ = Describe("remove_process_groups", func() {
 						Expect(include).To(BeTrue())
 					})
 				})
+			})
+
+			When("the cluster has three_data_hall_fallback redundancy", func() {
+				BeforeEach(func() {
+					adminClient, err := mock.NewMockAdminClientUncast(cluster, k8sClient)
+					Expect(err).NotTo(HaveOccurred())
+					adminClient.DatabaseConfiguration.RedundancyMode = fdbv1beta2.RedundancyModeThreeDataHallFallback
+				})
 
 				When("storage have 2 replicas", func() {
 					BeforeEach(func() {
@@ -350,26 +443,19 @@ var _ = Describe("remove_process_groups", func() {
 							},
 						}
 					})
-					It(
-						"should not remove the process group and should not exclude processes",
-						func() {
-							Expect(result).NotTo(BeNil())
-							Expect(
-								result.message,
-							).To(Equal("Removals cannot proceed because cluster has degraded fault tolerance"))
-							// Ensure resources are not deleted
-							include, err := confirmRemoval(
-								context.Background(),
-								globalControllerLogger,
-								clusterReconciler,
-								cluster,
-								removedProcessGroup,
-							)
-							Expect(err).NotTo(BeNil())
-							Expect(internal.IsResourceNotDeleted(err)).To(BeTrue())
-							Expect(include).To(BeFalse())
-						},
-					)
+					It("should successfully remove that process group", func() {
+						Expect(result).To(BeNil())
+						// Ensure resources are deleted
+						include, err := confirmRemoval(
+							context.Background(),
+							globalControllerLogger,
+							clusterReconciler,
+							cluster,
+							removedProcessGroup,
+						)
+						Expect(err).To(BeNil())
+						Expect(include).To(BeTrue())
+					})
 				})
 			})
 
@@ -534,7 +620,7 @@ var _ = Describe("remove_process_groups", func() {
 								k8sClient.Status().Update(context.Background(), cluster),
 							).To(Succeed())
 							// Set the wait time to the default value
-							cluster.Spec.AutomationOptions.WaitBetweenRemovalsSeconds = ptr.To(
+							cluster.Spec.AutomationOptions.WaitBetweenRemovalsSeconds = new(
 								60,
 							)
 							Expect(k8sClient.Update(context.Background(), cluster)).To(Succeed())
@@ -557,7 +643,7 @@ var _ = Describe("remove_process_groups", func() {
 								removedProcessGroup,
 							)
 							Expect(err).NotTo(BeNil())
-							Expect(internal.IsResourceNotDeleted(err)).To(BeTrue())
+							Expect(errors.IsResourceNotDeleted(err)).To(BeTrue())
 							Expect(include).To(BeFalse())
 							// Ensure resources are not deleted
 							include, err = confirmRemoval(
@@ -568,7 +654,7 @@ var _ = Describe("remove_process_groups", func() {
 								secondRemovedProcessGroup,
 							)
 							Expect(err).NotTo(BeNil())
-							Expect(internal.IsResourceNotDeleted(err)).To(BeTrue())
+							Expect(errors.IsResourceNotDeleted(err)).To(BeTrue())
 							Expect(include).To(BeFalse())
 						})
 					})
@@ -732,7 +818,7 @@ var _ = Describe("remove_process_groups", func() {
 								),
 							)
 							// Set the wait time to the default value
-							cluster.Spec.AutomationOptions.WaitBetweenRemovalsSeconds = ptr.To(
+							cluster.Spec.AutomationOptions.WaitBetweenRemovalsSeconds = new(
 								60,
 							)
 						})
@@ -865,7 +951,7 @@ var _ = Describe("remove_process_groups", func() {
 				},
 				Spec: fdbv1beta2.FoundationDBClusterSpec{
 					AutomationOptions: fdbv1beta2.FoundationDBClusterAutomationOptions{
-						UseLocalitiesForExclusion: ptr.To(true),
+						UseLocalitiesForExclusion: new(true),
 					},
 				},
 			}
@@ -1223,6 +1309,47 @@ var _ = Describe("remove_process_groups", func() {
 					},
 				)
 			})
+		})
+	})
+
+	When("a process group must be removed shortly after a recovery", func() {
+		var removedProcessGroupID fdbv1beta2.ProcessGroupID
+		var reconcileResult reconcile.Result
+		var reconcileErr error
+
+		BeforeEach(func() {
+			cluster = internal.CreateDefaultCluster()
+			Expect(setupClusterForTest(cluster)).To(Succeed())
+
+			clusterReconciler.MinimumRecoveryTimeForExclusion = 120.0
+			adminClient, err := mock.NewMockAdminClientUncast(cluster, k8sClient)
+			Expect(err).NotTo(HaveOccurred())
+			adminClient.SecondsSinceLastRecovered = new(10.0)
+
+			removedProcessGroupID = cluster.Status.ProcessGroups[0].ProcessGroupID
+			cluster.Spec.ProcessGroupsToRemove = []fdbv1beta2.ProcessGroupID{removedProcessGroupID}
+			Expect(k8sClient.Update(context.TODO(), cluster)).To(Succeed())
+
+			reconcileResult, reconcileErr = reconcileObject(
+				clusterReconciler,
+				cluster.ObjectMeta,
+				0,
+			)
+		})
+
+		It("waits for the minimum recovery time without a reconciliation error", func() {
+			Expect(reconcileErr).NotTo(HaveOccurred())
+			Expect(reconcileResult.RequeueAfter).To(Equal(10 * time.Second))
+
+			Expect(k8sClient.Get(context.TODO(), ctrlClient.ObjectKeyFromObject(cluster), cluster)).
+				To(Succeed())
+			Expect(
+				fdbv1beta2.FindProcessGroupByID(
+					cluster.Status.ProcessGroups,
+					removedProcessGroupID,
+				),
+			).
+				NotTo(BeNil())
 		})
 	})
 })

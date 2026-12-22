@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2020-2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -79,10 +79,10 @@ func GetPublicIPs(pod *corev1.Pod, log logr.Logger) []string {
 		return []string{}
 	}
 
-	source := pod.ObjectMeta.Annotations[fdbv1beta2.PublicIPSourceAnnotation]
+	source := pod.Annotations[fdbv1beta2.PublicIPSourceAnnotation]
 	if source == "" || source == string(fdbv1beta2.PublicIPSourcePod) {
 		return internal.GetPublicIPsForPod(pod, log)
 	}
 
-	return []string{pod.ObjectMeta.Annotations[fdbv1beta2.PublicIPAnnotation]}
+	return []string{pod.Annotations[fdbv1beta2.PublicIPAnnotation]}
 }

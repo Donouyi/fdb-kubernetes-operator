@@ -1,9 +1,9 @@
 /*
- * foundationdbbackup_types.go
+ * foundationdbbackup_types_test.go
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2020-2022 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,7 +23,6 @@ package v1beta2
 import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 var _ = Describe("[api] FoundationDBBackup", func() {
@@ -31,11 +30,9 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 
 	BeforeEach(func() {
 		backup = &FoundationDBBackup{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "sample-cluster",
-				Namespace: "default",
-			},
-			Spec: FoundationDBBackupSpec{},
+			Name:      "sample-cluster",
+			Namespace: "default",
+			Spec:      FoundationDBBackupSpec{},
 		}
 	})
 
@@ -45,11 +42,9 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 
 			createBackup := func() *FoundationDBBackup {
 				return &FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:       "sample-cluster",
-						Namespace:  "default",
-						Generation: 2,
-					},
+					Name:       "sample-cluster",
+					Namespace:  "default",
+					Generation: 2,
 					Spec: FoundationDBBackupSpec{
 						AgentCount: &agentCount,
 						BlobStoreConfiguration: &BlobStoreConfiguration{
@@ -183,8 +178,7 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 			}))
 
 			backup = createBackup()
-			var time = 100000
-			backup.Spec.SnapshotPeriodSeconds = &time
+			backup.Spec.SnapshotPeriodSeconds = new(100000)
 			result, err = backup.CheckReconciliation()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result).To(BeFalse())
@@ -194,7 +188,96 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 			}))
 			backup.Spec.SnapshotPeriodSeconds = nil
 		})
+	})
 
+	When("checking if a backup needs reconfiguration", func() {
+		var runningBackup *FoundationDBBackup
+
+		BeforeEach(func() {
+			runningBackup = &FoundationDBBackup{
+				Name: "sample-cluster", Namespace: "default",
+				Spec: FoundationDBBackupSpec{
+					BlobStoreConfiguration: &BlobStoreConfiguration{
+						AccountName: "test@test-service",
+					},
+				},
+				Status: FoundationDBBackupStatus{
+					BackupDetails: &FoundationDBBackupStatusBackupDetails{
+						URL:                   "blobstore://test@test-service:443/sample-cluster?bucket=fdb-backups",
+						Running:               true,
+						SnapshotPeriodSeconds: 864000,
+					},
+				},
+			}
+		})
+
+		It("should not need reconfiguration if nothing changed", func() {
+			Expect(runningBackup.NeedsBackupReconfiguration()).To(BeFalse())
+		})
+
+		It(
+			"should need reconfiguration for a continuous backup with a different snapshot period",
+			func() {
+				runningBackup.Status.BackupDetails.SnapshotPeriodSeconds = 0
+				Expect(runningBackup.NeedsBackupReconfiguration()).To(BeTrue())
+			},
+		)
+
+		It(
+			"should not need reconfiguration for a one-time backup, as modify is only supported for continuous backups",
+			func() {
+				runningBackup.Spec.BackupMode = new(BackupModeOneTime)
+				runningBackup.Status.BackupDetails.SnapshotPeriodSeconds = 0
+				runningBackup.Status.BackupDetails.URL = "blobstore://other@test-service:443/other?bucket=fdb-backups"
+				Expect(runningBackup.NeedsBackupReconfiguration()).To(BeFalse())
+			},
+		)
+	})
+
+	When("the blob store configuration is missing or invalid", func() {
+		It("should not panic when getting the bucket and backup name", func() {
+			Expect(backup.Bucket()).To(Equal("fdb-backups"))
+			Expect(backup.BackupName()).To(Equal("sample-cluster"))
+		})
+
+		It("should return an error when getting the backup URL", func() {
+			_, err := backup.BackupURL()
+			Expect(err).To(HaveOccurred())
+			_, err = backup.BaseURL()
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("should not need reconfiguration and not panic", func() {
+			backup.Status.BackupDetails = &FoundationDBBackupStatusBackupDetails{Running: true}
+			Expect(backup.NeedsBackupReconfiguration()).To(BeFalse())
+		})
+
+		It(
+			"should fail validation for a managed backup without a blob store configuration",
+			func() {
+				Expect(
+					backup.Validate(nil),
+				).To(MatchError(ContainSubstring("blobStoreConfiguration")))
+			},
+		)
+
+		It(
+			"should pass validation for an unmanaged backup without a blob store configuration",
+			func() {
+				backup.Spec.BackupType = new(BackupTypeUnmanaged)
+				Expect(backup.Validate(nil)).To(Succeed())
+			},
+		)
+
+		It("should reject a bucket in the URL parameters", func() {
+			backup.Spec.BlobStoreConfiguration = &BlobStoreConfiguration{
+				AccountName:   "test@test-service",
+				URLParameters: []URLParameter{"bucket=other"},
+			}
+			Expect(backup.Validate(nil)).To(MatchError(ContainSubstring("bucket")))
+			_, err := backup.BackupURL()
+			Expect(err).To(MatchError(ContainSubstring("bucket")))
+		})
 	})
 
 	When("checking the backup state", func() {
@@ -236,9 +319,7 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 			},
 			Entry("A Backup with a blobstore config with backup name",
 				FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "mybackup",
-					},
+					Name: "mybackup",
 					Spec: FoundationDBBackupSpec{
 						BlobStoreConfiguration: &BlobStoreConfiguration{
 							AccountName: "account@account",
@@ -250,9 +331,7 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 			Entry(
 				"A Backup with a blobstore config with backup name without user and password information",
 				FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "mybackup",
-					},
+					Name: "mybackup",
 					Spec: FoundationDBBackupSpec{
 						BlobStoreConfiguration: &BlobStoreConfiguration{
 							AccountName: "@account",
@@ -264,9 +343,7 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 			),
 			Entry("A Backup with a blobstore config with a bucket name",
 				FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "mybackup",
-					},
+					Name: "mybackup",
 					Spec: FoundationDBBackupSpec{
 						BlobStoreConfiguration: &BlobStoreConfiguration{
 							AccountName: "account@account",
@@ -277,9 +354,7 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 				"blobstore://account@account:443/mybackup?bucket=my-bucket"),
 			Entry("A Backup with a blobstore config with a bucket and backup name",
 				FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "mybackup",
-					},
+					Name: "mybackup",
 					Spec: FoundationDBBackupSpec{
 						BlobStoreConfiguration: &BlobStoreConfiguration{
 							AccountName: "account@account",
@@ -292,9 +367,7 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 			Entry(
 				"A Backup with a blobstore config with a bucket and backup name and a defined port",
 				FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "mybackup",
-					},
+					Name: "mybackup",
 					Spec: FoundationDBBackupSpec{
 						BlobStoreConfiguration: &BlobStoreConfiguration{
 							AccountName: "account@account:931",
@@ -308,9 +381,7 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 			Entry(
 				"A Backup with a blobstore config with a bucket and backup name and HTTPS parameters",
 				FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "mybackup",
-					},
+					Name: "mybackup",
 					Spec: FoundationDBBackupSpec{
 						BlobStoreConfiguration: &BlobStoreConfiguration{
 							AccountName: "account@account",
@@ -327,9 +398,7 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 			Entry(
 				"A Backup with a blobstore config with a bucket and backup name and HTTPS parameters (shorthand)",
 				FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "mybackup",
-					},
+					Name: "mybackup",
 					Spec: FoundationDBBackupSpec{
 						BlobStoreConfiguration: &BlobStoreConfiguration{
 							AccountName: "account@account",
@@ -346,9 +415,7 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 			Entry(
 				"A Backup with a blobstore config with HTTP parameters and backup and bucket name",
 				FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "mybackup",
-					},
+					Name: "mybackup",
 					Spec: FoundationDBBackupSpec{
 						BlobStoreConfiguration: &BlobStoreConfiguration{
 							AccountName: "account@account",
@@ -364,9 +431,7 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 			),
 			Entry("A Backup with a blobstore config with HTTP parameters",
 				FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "mybackup",
-					},
+					Name: "mybackup",
 					Spec: FoundationDBBackupSpec{
 						BlobStoreConfiguration: &BlobStoreConfiguration{
 							AccountName: "account@account",
@@ -379,9 +444,7 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 				"blobstore://account@account:80/mybackup?bucket=fdb-backups&secure_connection=0"),
 			Entry("A Backup with a blobstore config with HTTP parameters and a defined port",
 				FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "mybackup",
-					},
+					Name: "mybackup",
 					Spec: FoundationDBBackupSpec{
 						BlobStoreConfiguration: &BlobStoreConfiguration{
 							AccountName: "account@account:8453",
@@ -395,9 +458,7 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 			Entry(
 				"A Backup with a blobstore config with HTTP parameters (shorthand) and a defined port",
 				FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "mybackup",
-					},
+					Name: "mybackup",
 					Spec: FoundationDBBackupSpec{
 						BlobStoreConfiguration: &BlobStoreConfiguration{
 							AccountName: "account@account:8453",
@@ -411,9 +472,7 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 			),
 			Entry("A Backup with a blobstore config with invalid HTTP parameters",
 				FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "mybackup",
-					},
+					Name: "mybackup",
 					Spec: FoundationDBBackupSpec{
 						BlobStoreConfiguration: &BlobStoreConfiguration{
 							AccountName: "account@account",
@@ -427,9 +486,7 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 			Entry(
 				"A Backup with a blobstore config with invalid HTTP parameters and a defined port",
 				FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "mybackup",
-					},
+					Name: "mybackup",
 					Spec: FoundationDBBackupSpec{
 						BlobStoreConfiguration: &BlobStoreConfiguration{
 							AccountName: "account@account:633",
@@ -444,9 +501,7 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 			Entry(
 				"A Backup with a blobstore config with IPv6 and a defined port",
 				FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "mybackup",
-					},
+					Name: "mybackup",
 					Spec: FoundationDBBackupSpec{
 						BlobStoreConfiguration: &BlobStoreConfiguration{
 							AccountName: "account@[2001:0db8:85a3:0000:0000:8a2e:0370:7334]:633",
@@ -458,9 +513,7 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 			Entry(
 				"A Backup with a blobstore config with IPv6 and no defined port",
 				FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "mybackup",
-					},
+					Name: "mybackup",
 					Spec: FoundationDBBackupSpec{
 						BlobStoreConfiguration: &BlobStoreConfiguration{
 							AccountName: "account@[2001:0db8:85a3:0000:0000:8a2e:0370:7334]",
@@ -470,11 +523,74 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 				"blobstore://account@[2001:0db8:85a3:0000:0000:8a2e:0370:7334]:443/mybackup?bucket=fdb-backups",
 			),
 			Entry(
+				"A Backup with a blobstore config with a custom header parameter",
+				FoundationDBBackup{
+					Name: "mybackup",
+					Spec: FoundationDBBackupSpec{
+						BlobStoreConfiguration: &BlobStoreConfiguration{
+							AccountName: "account@account",
+							URLParameters: []URLParameter{
+								"secure_connection=1",
+								"header=x-amz-storage-class:STANDARD_IA",
+							},
+						},
+					},
+				},
+				"blobstore://account@account:443/mybackup?bucket=fdb-backups&header=x-amz-storage-class:STANDARD_IA&secure_connection=1",
+			),
+			Entry(
+				"A Backup with a blobstore config with multiple header parameters",
+				FoundationDBBackup{
+					Name: "mybackup",
+					Spec: FoundationDBBackupSpec{
+						BlobStoreConfiguration: &BlobStoreConfiguration{
+							AccountName: "account@account",
+							URLParameters: []URLParameter{
+								"header=x-b:2",
+								"secure_connection=1",
+								"header=x-a:1",
+								"header=x-b:3",
+							},
+						},
+					},
+				},
+				"blobstore://account@account:443/mybackup?bucket=fdb-backups&header=x-b:2&header=x-a:1&header=x-b:3&secure_connection=1",
+			),
+			Entry(
+				"A Backup with a blobstore config with a repeated non-header parameter uses the last value",
+				FoundationDBBackup{
+					Name: "mybackup",
+					Spec: FoundationDBBackupSpec{
+						BlobStoreConfiguration: &BlobStoreConfiguration{
+							AccountName: "account@account",
+							URLParameters: []URLParameter{
+								"region=a",
+								"region=b",
+							},
+						},
+					},
+				},
+				"blobstore://account@account:443/mybackup?bucket=fdb-backups&region=b",
+			),
+			Entry(
+				"A Backup with a blobstore config with a parameter value containing an equals sign",
+				FoundationDBBackup{
+					Name: "mybackup",
+					Spec: FoundationDBBackupSpec{
+						BlobStoreConfiguration: &BlobStoreConfiguration{
+							AccountName: "account@account",
+							URLParameters: []URLParameter{
+								"header=x-custom:abc==",
+							},
+						},
+					},
+				},
+				"blobstore://account@account:443/mybackup?bucket=fdb-backups&header=x-custom:abc==",
+			),
+			Entry(
 				"A Backup with a blobstore config with IPv6 and no defined port (sc=0)",
 				FoundationDBBackup{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "mybackup",
-					},
+					Name: "mybackup",
 					Spec: FoundationDBBackupSpec{
 						BlobStoreConfiguration: &BlobStoreConfiguration{
 							AccountName: "account@[2001:0db8:85a3:0000:0000:8a2e:0370:7334]",
@@ -487,6 +603,30 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 				"blobstore://account@[2001:0db8:85a3:0000:0000:8a2e:0370:7334]:80/mybackup?bucket=fdb-backups&sc=0",
 			),
 		)
+	})
+
+	When("checking for duplicate URL parameters", func() {
+		It("should report keys that are set more than once", func() {
+			config := &BlobStoreConfiguration{
+				URLParameters: []URLParameter{
+					"secure_connection=1",
+					"header=a:b",
+					"header=c:d",
+					"region=a",
+					"region=b",
+					"invalid",
+				},
+			}
+			// header can be repeated, FDB merges all values.
+			Expect(duplicatedParams(config)).To(Equal([]string{"region"}))
+		})
+
+		It("should return nothing without duplicates", func() {
+			config := &BlobStoreConfiguration{
+				URLParameters: []URLParameter{"secure_connection=1", "header=a:b"},
+			}
+			Expect(duplicatedParams(config)).To(BeEmpty())
+		})
 	})
 
 	When("testing backup mode functionality", func() {
@@ -537,3 +677,9 @@ var _ = Describe("[api] FoundationDBBackup", func() {
 		})
 	})
 })
+
+func duplicatedParams(config *BlobStoreConfiguration) []string {
+	duplicated, _ := config.InvalidURLParameters()
+
+	return duplicated
+}

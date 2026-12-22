@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2019-2025 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,8 +24,6 @@ import (
 	"context"
 	"fmt"
 	"time"
-
-	"k8s.io/utils/ptr"
 
 	"github.com/FoundationDB/fdb-kubernetes-operator/v2/pkg/fdbadminclient/mock"
 
@@ -48,6 +46,7 @@ var _ = Describe("update_pods", func() {
 			deletionMode         fdbv1beta2.PodUpdateMode
 			expectedDeletionsCnt int
 			maintenanceZone      string
+			expectedZone         string
 			expectedErr          error
 		}
 
@@ -64,54 +63,47 @@ var _ = Describe("update_pods", func() {
 			updates = map[string][]*corev1.Pod{
 				"zone1": {
 					{
-						ObjectMeta: metav1.ObjectMeta{
-							Name: "Pod1",
-							Labels: map[string]string{
-								fdbv1beta2.FDBProcessClassLabel: string(
-									fdbv1beta2.ProcessClassStorage,
-								),
-							},
+						Name: "Pod1",
+						Labels: map[string]string{
+							fdbv1beta2.FDBProcessClassLabel: string(
+								fdbv1beta2.ProcessClassStorage,
+							),
 						},
 					},
 					{
-						ObjectMeta: metav1.ObjectMeta{
-							Name: "Pod2",
-							Labels: map[string]string{
-								fdbv1beta2.FDBProcessClassLabel: string(
-									fdbv1beta2.ProcessClassStorage,
-								),
-							},
+						Name: "Pod2",
+						Labels: map[string]string{
+							fdbv1beta2.FDBProcessClassLabel: string(
+								fdbv1beta2.ProcessClassStorage,
+							),
 						},
 					},
 				},
 				"zone2": {
 					{
-						ObjectMeta: metav1.ObjectMeta{
-							Name: "Pod3",
-							Labels: map[string]string{
-								fdbv1beta2.FDBProcessClassLabel: string(
-									fdbv1beta2.ProcessClassStorage,
-								),
-							},
+						Name: "Pod3",
+						Labels: map[string]string{
+							fdbv1beta2.FDBProcessClassLabel: string(
+								fdbv1beta2.ProcessClassStorage,
+							),
 						},
 					},
 					{
-						ObjectMeta: metav1.ObjectMeta{
-							Name: "Pod4",
-							Labels: map[string]string{
-								fdbv1beta2.FDBProcessClassLabel: string(
-									fdbv1beta2.ProcessClassStorage,
-								),
-							},
+						Name: "Pod4",
+						Labels: map[string]string{
+							fdbv1beta2.FDBProcessClassLabel: string(
+								fdbv1beta2.ProcessClassStorage,
+							),
 						},
 					},
 				},
 			}
 		})
 
-		DescribeTable("should delete the Pods based on the deletion mode",
+		DescribeTable(
+			"should delete the Pods based on the deletion mode",
 			func(input testCase) {
-				_, deletion, err := getPodsToDelete(
+				zone, deletion, err := getPodsToDelete(
 					&fdbv1beta2.FoundationDBCluster{},
 					input.deletionMode,
 					updates,
@@ -120,6 +112,7 @@ var _ = Describe("update_pods", func() {
 				if input.expectedErr != nil {
 					Expect(err).To(Equal(input.expectedErr))
 				}
+				Expect(zone).To(Equal(input.expectedZone))
 				Expect(deletion).To(HaveLen(input.expectedDeletionsCnt))
 			},
 			Entry("With the deletion mode Zone",
@@ -127,44 +120,100 @@ var _ = Describe("update_pods", func() {
 					deletionMode:         fdbv1beta2.PodUpdateModeZone,
 					expectedDeletionsCnt: 2,
 					maintenanceZone:      "",
+					expectedZone:         "zone1",
 				}),
 			Entry("With the deletion mode Zone and an active maintenance zone",
 				testCase{
 					deletionMode:         fdbv1beta2.PodUpdateModeZone,
 					expectedDeletionsCnt: 2,
 					maintenanceZone:      "zone1",
+					expectedZone:         "zone1",
 				}),
+			Entry(
+				"With the deletion mode Zone and an active maintenance zone that doesn't sort first",
+				testCase{
+					deletionMode:         fdbv1beta2.PodUpdateModeZone,
+					expectedDeletionsCnt: 2,
+					maintenanceZone:      "zone2",
+					expectedZone:         "zone2",
+				},
+			),
 			Entry("With the deletion mode Zone and an active maintenance zone that doesn't match",
 				testCase{
 					deletionMode:         fdbv1beta2.PodUpdateModeZone,
 					expectedDeletionsCnt: 0,
 					maintenanceZone:      "zone3",
+					expectedZone:         "",
 				}),
 			Entry("With the deletion mode Process Group",
 				testCase{
 					deletionMode:         fdbv1beta2.PodUpdateModeProcessGroup,
 					expectedDeletionsCnt: 1,
 					maintenanceZone:      "",
+					expectedZone:         "zone1",
 				}),
+			Entry(
+				"With the deletion mode Process Group and an active maintenance zone that doesn't sort first",
+				testCase{
+					deletionMode:         fdbv1beta2.PodUpdateModeProcessGroup,
+					expectedDeletionsCnt: 1,
+					maintenanceZone:      "zone2",
+					expectedZone:         "zone2",
+				},
+			),
 			Entry("With the deletion mode All",
 				testCase{
 					deletionMode:         fdbv1beta2.PodUpdateModeAll,
 					expectedDeletionsCnt: 4,
 					maintenanceZone:      "",
+					expectedZone:         "cluster",
 				}),
 			Entry("With the deletion mode None",
 				testCase{
 					deletionMode:         fdbv1beta2.PodUpdateModeNone,
 					expectedDeletionsCnt: 0,
 					maintenanceZone:      "",
+					expectedZone:         "None",
 				}),
 			Entry("With the deletion mode All",
 				testCase{
 					deletionMode:         "banana",
 					expectedDeletionsCnt: 0,
 					maintenanceZone:      "",
+					expectedZone:         "",
 					expectedErr:          fmt.Errorf("unknown deletion mode: \"banana\""),
 				}),
+		)
+
+		DescribeTable("sortedZoneKeys should return the zones in a deterministic order",
+			func(zones []string, maintenanceZone string, expected []string) {
+				zoneUpdates := make(map[string][]*corev1.Pod, len(zones))
+				for _, zone := range zones {
+					zoneUpdates[zone] = []*corev1.Pod{}
+				}
+
+				Expect(sortedZoneKeys(zoneUpdates, maintenanceZone)).To(Equal(expected))
+			},
+			Entry("with no maintenance zone",
+				[]string{"zone3", "zone1", "zone2"},
+				"",
+				[]string{"zone1", "zone2", "zone3"}),
+			Entry("with a maintenance zone that already sorts first",
+				[]string{"zone3", "zone1", "zone2"},
+				"zone1",
+				[]string{"zone1", "zone2", "zone3"}),
+			Entry("with a maintenance zone that sorts in the middle",
+				[]string{"zone3", "zone1", "zone2"},
+				"zone2",
+				[]string{"zone2", "zone1", "zone3"}),
+			Entry("with a maintenance zone that sorts last",
+				[]string{"zone3", "zone1", "zone2"},
+				"zone3",
+				[]string{"zone3", "zone1", "zone2"}),
+			Entry("with a maintenance zone that is not part of the updates",
+				[]string{"zone3", "zone1", "zone2"},
+				"zone9",
+				[]string{"zone1", "zone2", "zone3"}),
 		)
 
 		When("a version incompatible upgrade is ongoing", func() {
@@ -201,9 +250,7 @@ var _ = Describe("update_pods", func() {
 			BeforeEach(func() {
 				cluster = &fdbv1beta2.FoundationDBCluster{}
 				pod = &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name: "Pod1",
-					},
+					Name: "Pod1",
 				}
 			})
 
@@ -219,10 +266,8 @@ var _ = Describe("update_pods", func() {
 			BeforeEach(func() {
 				cluster = &fdbv1beta2.FoundationDBCluster{}
 				pod = &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:              "Pod1",
-						DeletionTimestamp: &metav1.Time{Time: time.Now()},
-					},
+					Name:              "Pod1",
+					DeletionTimestamp: &metav1.Time{Time: time.Now()},
 				}
 			})
 
@@ -238,10 +283,8 @@ var _ = Describe("update_pods", func() {
 			BeforeEach(func() {
 				cluster = &fdbv1beta2.FoundationDBCluster{}
 				pod = &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:              "Pod1",
-						DeletionTimestamp: &metav1.Time{Time: time.Now().Add(-15 * time.Minute)},
-					},
+					Name:              "Pod1",
+					DeletionTimestamp: &metav1.Time{Time: time.Now().Add(-15 * time.Minute)},
 				}
 
 			})
@@ -259,17 +302,15 @@ var _ = Describe("update_pods", func() {
 				cluster = &fdbv1beta2.FoundationDBCluster{
 					Spec: fdbv1beta2.FoundationDBClusterSpec{
 						AutomationOptions: fdbv1beta2.FoundationDBClusterAutomationOptions{
-							IgnoreTerminatingPodsSeconds: ptr.To(
+							IgnoreTerminatingPodsSeconds: new(
 								int(5 * time.Minute.Seconds()),
 							),
 						},
 					},
 				}
 				pod = &corev1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:              "Pod1",
-						DeletionTimestamp: &metav1.Time{Time: time.Now().Add(-10 * time.Minute)},
-					},
+					Name:              "Pod1",
+					DeletionTimestamp: &metav1.Time{Time: time.Now().Add(-10 * time.Minute)},
 				}
 
 			})
@@ -416,10 +457,8 @@ var _ = Describe("update_pods", func() {
 				BeforeEach(func() {
 					picked := internal.PickProcessGroups(cluster, fdbv1beta2.ProcessClassStorage, 1)[0]
 					pod := &corev1.Pod{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      picked.GetPodName(cluster),
-							Namespace: cluster.Namespace,
-						},
+						Name:      picked.GetPodName(cluster),
+						Namespace: cluster.Namespace,
 					}
 					Expect(k8sClient.Delete(context.Background(), pod)).NotTo(HaveOccurred())
 				})
@@ -452,10 +491,8 @@ var _ = Describe("update_pods", func() {
 				BeforeEach(func() {
 					picked = internal.PickProcessGroups(cluster, fdbv1beta2.ProcessClassStorage, 1)[0]
 					pod := &corev1.Pod{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      picked.GetPodName(cluster),
-							Namespace: cluster.Namespace,
-						},
+						Name:      picked.GetPodName(cluster),
+						Namespace: cluster.Namespace,
 					}
 					Expect(k8sClient.Delete(context.Background(), pod)).NotTo(HaveOccurred())
 				})
@@ -627,7 +664,7 @@ var _ = Describe("update_pods", func() {
 								),
 							).To(Succeed())
 							Expect(
-								newPod.CreationTimestamp.Time.Unix(),
+								newPod.CreationTimestamp.Unix(),
 							).To(Equal(creationTimestamp.Unix()))
 						})
 
@@ -667,7 +704,7 @@ var _ = Describe("update_pods", func() {
 
 			When("max zones with unavailable pods is set to 3", func() {
 				BeforeEach(func() {
-					cluster.Spec.MaxZonesWithUnavailablePods = ptr.To(3)
+					cluster.Spec.MaxZonesWithUnavailablePods = new(3)
 					// Update all processes
 					settings := cluster.Spec.Processes[fdbv1beta2.ProcessClassGeneral]
 					settings.PodTemplate.Spec.Tolerations = []corev1.Toleration{
@@ -685,7 +722,7 @@ var _ = Describe("update_pods", func() {
 
 			When("max zones with unavailable pods is set to 2", func() {
 				BeforeEach(func() {
-					cluster.Spec.MaxZonesWithUnavailablePods = ptr.To(2)
+					cluster.Spec.MaxZonesWithUnavailablePods = new(2)
 					// Update all processes
 					settings := cluster.Spec.Processes[fdbv1beta2.ProcessClassGeneral]
 					if settings.PodTemplate == nil {
@@ -706,7 +743,7 @@ var _ = Describe("update_pods", func() {
 
 			When("max zones with unavailable pods is set to 1", func() {
 				BeforeEach(func() {
-					cluster.Spec.MaxZonesWithUnavailablePods = ptr.To(1)
+					cluster.Spec.MaxZonesWithUnavailablePods = new(1)
 					// Update all processes
 					settings := cluster.Spec.Processes[fdbv1beta2.ProcessClassGeneral]
 					settings.PodTemplate.Spec.Tolerations = []corev1.Toleration{

@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -34,9 +34,11 @@ func GetHeadlessService(cluster *fdbv1beta2.FoundationDBCluster) *corev1.Service
 	service := &corev1.Service{
 		ObjectMeta: GetObjectMetadata(cluster, nil, "", ""),
 	}
-	service.ObjectMeta.Name = cluster.ObjectMeta.Name
+	service.Name = cluster.Name
 	service.Spec.ClusterIP = "None"
 	service.Spec.Selector = cluster.GetMatchLabels()
+	// Peer discovery must remain available when a sidecar makes the Pod unready
+	service.Spec.PublishNotReadyAddresses = true
 
 	if cluster.IsPodIPFamily6() {
 		service.Spec.IPFamilies = []corev1.IPFamily{corev1.IPv6Protocol}

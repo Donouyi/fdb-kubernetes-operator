@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2022 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -35,7 +35,7 @@ import (
 type DatabaseConfiguration struct {
 	// RedundancyMode defines the core replication factor for the database.
 	// +kubebuilder:validation:Optional
-	// +kubebuilder:validation:Enum=single;double;triple;three_data_hall
+	// +kubebuilder:validation:Enum=single;double;triple;three_data_hall;three_data_hall_fallback
 	// +kubebuilder:default:double
 	RedundancyMode RedundancyMode `json:"redundancy_mode,omitempty"`
 
@@ -76,6 +76,7 @@ type DatabaseConfiguration struct {
 
 	// PerpetualStorageWiggleLocality if defined the specified locality will be migrated.
 	// Format is: <<LOCALITY_KEY>:<LOCALITY_VALUE>|0>
+	// +kubebuilder:validation:Pattern=`^([\w.-]+:[\w.-]+|0)$`
 	PerpetualStorageWiggleLocality *string `json:"perpetual_storage_wiggle_locality,omitempty"`
 
 	// PerpetualStorageWiggleEngine defines the perpetual storage engine type.
@@ -801,7 +802,7 @@ func DesiredFaultTolerance(redundancyMode RedundancyMode) int {
 	switch redundancyMode {
 	case RedundancyModeSingle:
 		return 0
-	case RedundancyModeDouble, RedundancyModeUnset:
+	case RedundancyModeDouble, RedundancyModeUnset, RedundancyModeThreeDataHallFallback:
 		return 1
 	case RedundancyModeTriple, RedundancyModeThreeDataHall:
 		return 2
@@ -815,7 +816,7 @@ func MinimumFaultDomains(redundancyMode RedundancyMode) int {
 	switch redundancyMode {
 	case RedundancyModeSingle:
 		return 1
-	case RedundancyModeDouble, RedundancyModeUnset:
+	case RedundancyModeDouble, RedundancyModeUnset, RedundancyModeThreeDataHallFallback:
 		return 2
 	case RedundancyModeTriple, RedundancyModeThreeDataHall:
 		return 3
@@ -837,6 +838,8 @@ const (
 	RedundancyModeTriple RedundancyMode = "triple"
 	// RedundancyModeThreeDataHall defines the replication factor three_data_hall.
 	RedundancyModeThreeDataHall RedundancyMode = "three_data_hall"
+	// RedundancyModeThreeDataHallFallback defines the replication factor three_data_hall_fallback.
+	RedundancyModeThreeDataHallFallback RedundancyMode = "three_data_hall_fallback"
 	// RedundancyModeOneSatelliteSingle defines the replication factor one_satellite_single.
 	RedundancyModeOneSatelliteSingle RedundancyMode = "one_satellite_single"
 	// RedundancyModeOneSatelliteDouble  defines the replication factor one_satellite_double.
@@ -847,7 +850,8 @@ const (
 
 // getDefaultLogCount returns the default log count for the provided redundancy mode
 func (redundancyMode RedundancyMode) getDefaultLogCount() int {
-	if redundancyMode == RedundancyModeThreeDataHall {
+	if (redundancyMode == RedundancyModeThreeDataHall) ||
+		(redundancyMode == RedundancyModeThreeDataHallFallback) {
 		return 4
 	}
 
@@ -948,11 +952,11 @@ var versionFlagIndices = make(map[string]int)
 var roleNames = fieldNames(RoleCounts{})
 
 // fieldNames provides the names of fields on a structure.
-func fieldNames(value interface{}) []ProcessClass {
+func fieldNames(value any) []ProcessClass {
 	countType := reflect.TypeOf(value)
 	names := make([]ProcessClass, 0, countType.NumField())
-	for index := 0; index < countType.NumField(); index++ {
-		tag := strings.Split(countType.Field(index).Tag.Get("json"), ",")
+	for field := range countType.Fields() {
+		tag := strings.Split(field.Tag.Get("json"), ",")
 		names = append(names, ProcessClass(tag[0]))
 	}
 	return names
@@ -967,14 +971,14 @@ var processClassIndices = make(map[ProcessClass]int)
 var ProcessClasses = fieldNames(ProcessCounts{})
 
 func init() {
-	fieldIndices(ProcessCounts{}, processClassIndices, reflect.TypeOf(ProcessClassStorage))
-	fieldIndices(RoleCounts{}, roleIndices, reflect.TypeOf(ProcessClassStorage))
-	fieldIndices(VersionFlags{}, versionFlagIndices, reflect.TypeOf(""))
+	fieldIndices(ProcessCounts{}, processClassIndices, reflect.TypeFor[ProcessClass]())
+	fieldIndices(RoleCounts{}, roleIndices, reflect.TypeFor[ProcessClass]())
+	fieldIndices(VersionFlags{}, versionFlagIndices, reflect.TypeFor[string]())
 }
 
 // fieldIndices provides a map from the names of fields in a structure to the
 // index of each field in the list of fields.
-func fieldIndices(value interface{}, result interface{}, keyType reflect.Type) {
+func fieldIndices(value any, result any, keyType reflect.Type) {
 	countType := reflect.TypeOf(value)
 	resultValue := reflect.ValueOf(result)
 	for index := 0; index < countType.NumField(); index++ {

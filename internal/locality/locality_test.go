@@ -1,3 +1,23 @@
+/*
+ * locality_test.go
+ *
+ * This source file is part of the FoundationDB open source project
+ *
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package locality
 
 /*
@@ -33,8 +53,6 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/onsi/gomega/gmeasure"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	fdbv1beta2 "github.com/FoundationDB/fdb-kubernetes-operator/v2/api/v1beta2"
 	"github.com/FoundationDB/fdb-kubernetes-operator/v2/internal"
@@ -130,7 +148,7 @@ func generateCandidates(dcIDs []string, processesPerDc int, numberOfZones int) [
 
 	idx := 0
 	for _, dcID := range dcIDs {
-		for i := 0; i < processesPerDc; i++ {
+		for i := range processesPerDc {
 			zoneIdx := i % numberOfZones
 			candidates[idx] = Info{
 				ID: dcID + strconv.Itoa(i),
@@ -301,7 +319,7 @@ var _ = Describe("Localities", func() {
 				})
 
 				for _, dcID := range dcIDs {
-					for i := 0; i < 3; i++ {
+					for i := range 3 {
 						pClass := fdbv1beta2.ProcessClassStorage
 						// The first locality will be a log process
 						if i == 0 {
@@ -859,7 +877,7 @@ var _ = Describe("Localities", func() {
 					candidates = make([]Info, 18)
 					idx := 0
 					for _, dcID := range []string{primaryID, primarySatelliteID, remoteID, remoteSatelliteID} {
-						for i := 0; i < 3; i++ {
+						for i := range 3 {
 							candidates[idx] = Info{
 								ID:    strconv.Itoa(idx),
 								Class: fdbv1beta2.ProcessClassLog,
@@ -879,7 +897,7 @@ var _ = Describe("Localities", func() {
 							continue
 						}
 
-						for i := 0; i < 3; i++ {
+						for i := range 3 {
 							candidates[idx] = Info{
 								ID:    strconv.Itoa(idx),
 								Class: fdbv1beta2.ProcessClassStorage,
@@ -982,6 +1000,117 @@ var _ = Describe("Localities", func() {
 				)
 			},
 		)
+
+		When("using a three_data_hall cluster", func() {
+			BeforeEach(func() {
+				cluster.Spec.DatabaseConfiguration.RedundancyMode = fdbv1beta2.RedundancyModeThreeDataHall
+			})
+
+			When("multiple processes share zones across three data halls", func() {
+				BeforeEach(func() {
+					candidates = make([]Info, 0, 36)
+					for dhIdx, dh := range []string{"dh1", "dh2", "dh3"} {
+						for i := range 12 {
+							candidates = append(candidates, Info{
+								ID: fmt.Sprintf("storage-%02d", dhIdx*12+i+1),
+								LocalityData: map[string]string{
+									fdbv1beta2.FDBLocalityZoneIDKey: fmt.Sprintf(
+										"%s-node-%d",
+										dh,
+										i%6,
+									),
+									fdbv1beta2.FDBLocalityDataHallKey: dh,
+									fdbv1beta2.FDBLocalityDCIDKey:     "dc1",
+								},
+							})
+						}
+					}
+
+					result, err = ChooseDistributedProcesses(
+						cluster,
+						candidates,
+						24,
+						ProcessSelectionConstraint{},
+					)
+					Expect(err).NotTo(HaveOccurred())
+				})
+
+				It("should distribute processes evenly across data halls and zones", func() {
+					Expect(result).To(HaveLen(24))
+
+					dhCounts := map[string]int{}
+					zoneCounts := map[string]int{}
+					for _, process := range result {
+						dhCounts[process.LocalityData[fdbv1beta2.FDBLocalityDataHallKey]]++
+						zoneCounts[process.LocalityData[fdbv1beta2.FDBLocalityZoneIDKey]]++
+					}
+
+					Expect(dhCounts).To(Equal(map[string]int{
+						"dh1": 8,
+						"dh2": 8,
+						"dh3": 8,
+					}))
+					for _, cnt := range zoneCounts {
+						Expect(cnt).To(BeNumerically("<=", 2))
+					}
+				})
+			})
+
+			When(
+				"prioritizing data halls over zones with uneven zone counts per data hall",
+				func() {
+					BeforeEach(func() {
+						candidates = make([]Info, 0, 36)
+						zonesPerDH := map[string]int{"dh1": 5, "dh2": 7, "dh3": 12}
+						for dhIdx, dh := range []string{"dh1", "dh2", "dh3"} {
+							for i := range 12 {
+								candidates = append(candidates, Info{
+									ID: fmt.Sprintf("storage-%02d", dhIdx*12+i+1),
+									LocalityData: map[string]string{
+										fdbv1beta2.FDBLocalityZoneIDKey: fmt.Sprintf(
+											"%s-node-%d",
+											dh,
+											i%zonesPerDH[dh],
+										),
+										fdbv1beta2.FDBLocalityDataHallKey: dh,
+										fdbv1beta2.FDBLocalityDCIDKey:     "dc1",
+									},
+								})
+							}
+						}
+
+						result, err = ChooseDistributedProcesses(
+							cluster,
+							candidates,
+							24,
+							ProcessSelectionConstraint{
+								Fields: []string{
+									fdbv1beta2.FDBLocalityDataHallKey,
+									fdbv1beta2.FDBLocalityZoneIDKey,
+									fdbv1beta2.FDBLocalityDCIDKey,
+								},
+							},
+						)
+						Expect(err).NotTo(HaveOccurred())
+					})
+
+					It("should distribute processes evenly across data halls", func() {
+						Expect(result).To(HaveLen(24))
+
+						dhCounts := map[string]int{}
+						for _, process := range result {
+							dhCounts[process.LocalityData[fdbv1beta2.FDBLocalityDataHallKey]]++
+						}
+
+						Expect(dhCounts).To(Equal(map[string]int{
+							"dh1": 8,
+							"dh2": 8,
+							"dh3": 8,
+						}))
+					})
+				},
+			)
+		})
 	})
 
 	DescribeTable(
@@ -1070,6 +1199,19 @@ var _ = Describe("Localities", func() {
 				Spec: fdbv1beta2.FoundationDBClusterSpec{
 					DatabaseConfiguration: fdbv1beta2.DatabaseConfiguration{
 						RedundancyMode: fdbv1beta2.RedundancyModeThreeDataHall,
+					},
+				},
+			},
+			map[string]int{
+				fdbv1beta2.FDBLocalityDataHallKey: 3,
+				fdbv1beta2.FDBLocalityZoneIDKey:   1,
+			},
+		),
+		Entry("default cluster with one usable region and three data hall fallback",
+			&fdbv1beta2.FoundationDBCluster{
+				Spec: fdbv1beta2.FoundationDBClusterSpec{
+					DatabaseConfiguration: fdbv1beta2.DatabaseConfiguration{
+						RedundancyMode: fdbv1beta2.RedundancyModeThreeDataHallFallback,
 					},
 				},
 			},
@@ -1195,11 +1337,9 @@ var _ = Describe("Localities", func() {
 				},
 			},
 			&corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "test",
-					Labels: map[string]string{
-						fdbv1beta2.FDBProcessGroupIDLabel: "test",
-					},
+				Name: "test",
+				Labels: map[string]string{
+					fdbv1beta2.FDBProcessGroupIDLabel: "test",
 				},
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
@@ -1245,10 +1385,8 @@ var _ = Describe("Localities", func() {
 				},
 			},
 			&corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Annotations: map[string]string{
-						internal.MockUnreachableAnnotation: "true",
-					},
+				Annotations: map[string]string{
+					internal.MockUnreachableAnnotation: "true",
 				},
 			},
 			Info{},
@@ -1269,11 +1407,9 @@ var _ = Describe("Localities", func() {
 				},
 			},
 			&corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "test",
-					Labels: map[string]string{
-						fdbv1beta2.FDBProcessGroupIDLabel: "test",
-					},
+				Name: "test",
+				Labels: map[string]string{
+					fdbv1beta2.FDBProcessGroupIDLabel: "test",
 				},
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
@@ -1326,11 +1462,9 @@ var _ = Describe("Localities", func() {
 				},
 			},
 			&corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "test",
-					Labels: map[string]string{
-						fdbv1beta2.FDBProcessGroupIDLabel: "test",
-					},
+				Name: "test",
+				Labels: map[string]string{
+					fdbv1beta2.FDBProcessGroupIDLabel: "test",
 				},
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
@@ -1351,6 +1485,38 @@ var _ = Describe("Localities", func() {
 			},
 			Info{},
 			true,
+		),
+	)
+
+	DescribeTable("ShrinkSelectionConstraint",
+		func(mode fdbv1beta2.RedundancyMode, expected ProcessSelectionConstraint) {
+			testCluster := &fdbv1beta2.FoundationDBCluster{}
+			testCluster.Spec.DatabaseConfiguration.RedundancyMode = mode
+			Expect(ShrinkSelectionConstraint(testCluster)).To(Equal(expected))
+		},
+		Entry("double redundancy uses the default constraint",
+			fdbv1beta2.RedundancyModeDouble,
+			ProcessSelectionConstraint{},
+		),
+		Entry("three_data_hall puts the data hall first",
+			fdbv1beta2.RedundancyModeThreeDataHall,
+			ProcessSelectionConstraint{
+				Fields: []string{
+					fdbv1beta2.FDBLocalityDataHallKey,
+					fdbv1beta2.FDBLocalityZoneIDKey,
+					fdbv1beta2.FDBLocalityDCIDKey,
+				},
+			},
+		),
+		Entry("three_data_hall_fallback puts the data hall first",
+			fdbv1beta2.RedundancyModeThreeDataHallFallback,
+			ProcessSelectionConstraint{
+				Fields: []string{
+					fdbv1beta2.FDBLocalityDataHallKey,
+					fdbv1beta2.FDBLocalityZoneIDKey,
+					fdbv1beta2.FDBLocalityDCIDKey,
+				},
+			},
 		),
 	)
 
@@ -1951,7 +2117,7 @@ var _ = Describe("Localities", func() {
 							)
 						}
 
-						cluster.Spec.Routing.UseDNSInClusterFile = ptr.To(false)
+						cluster.Spec.Routing.UseDNSInClusterFile = new(false)
 					})
 
 					It("should return that the coordinators are invalid", func() {

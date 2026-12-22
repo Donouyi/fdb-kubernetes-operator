@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2023 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,17 +21,20 @@
 package fixtures
 
 import (
+	"context"
+
 	chaosmesh "github.com/FoundationDB/fdb-kubernetes-operator/v2/e2e/chaos-mesh/api/v1alpha1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // ScheduleInjectPodKill schedules a Pod Kill action.
 func (factory *Factory) ScheduleInjectPodKill(
+	ctx context.Context,
 	target chaosmesh.PodSelectorSpec,
 	schedule string,
 	mode chaosmesh.SelectorMode,
 ) *ChaosMeshExperiment {
 	return factory.scheduleInjectPod(
+		ctx,
 		chaosmesh.PodSelector{
 			Selector: target,
 			Mode:     mode,
@@ -43,12 +46,14 @@ func (factory *Factory) ScheduleInjectPodKill(
 
 // ScheduleInjectPodKillWithName schedules a Pod Kill action with the specified name.
 func (factory *Factory) ScheduleInjectPodKillWithName(
+	ctx context.Context,
 	target chaosmesh.PodSelectorSpec,
 	schedule string,
 	mode chaosmesh.SelectorMode,
 	name string,
 ) *ChaosMeshExperiment {
 	return factory.scheduleInjectPod(
+		ctx,
 		chaosmesh.PodSelector{
 			Selector: target,
 			Mode:     mode,
@@ -59,32 +64,55 @@ func (factory *Factory) ScheduleInjectPodKillWithName(
 }
 
 func (factory *Factory) scheduleInjectPod(
+	ctx context.Context,
 	target chaosmesh.PodSelector,
 	schedule string,
 	action chaosmesh.PodChaosAction,
 	name string,
 ) *ChaosMeshExperiment {
-	return factory.CreateExperiment(&chaosmesh.Schedule{
-		ObjectMeta: metav1.ObjectMeta{
+	return factory.CreateExperiment(ctx,
+		&chaosmesh.Schedule{
 			Name:      name,
 			Namespace: factory.GetChaosNamespace(),
 			Labels:    factory.GetDefaultLabels(),
-		},
-		Spec: chaosmesh.ScheduleSpec{
-			Schedule:          schedule,
-			ConcurrencyPolicy: chaosmesh.AllowConcurrent,
-			Type:              chaosmesh.ScheduleTypePodChaos,
-			HistoryLimit:      1,
-			ScheduleItem: chaosmesh.ScheduleItem{
-				EmbedChaos: chaosmesh.EmbedChaos{
-					PodChaos: &chaosmesh.PodChaosSpec{
-						Action: action,
-						ContainerSelector: chaosmesh.ContainerSelector{
+			Spec: chaosmesh.ScheduleSpec{
+				Schedule:          schedule,
+				ConcurrencyPolicy: chaosmesh.AllowConcurrent,
+				Type:              chaosmesh.ScheduleTypePodChaos,
+				HistoryLimit:      1,
+				ScheduleItem: chaosmesh.ScheduleItem{
+					EmbedChaos: chaosmesh.EmbedChaos{
+						PodChaos: &chaosmesh.PodChaosSpec{
+							Action:      action,
 							PodSelector: target,
 						},
 					},
 				},
 			},
-		},
-	})
+		})
+}
+
+// InjectPodFailure makes the containers of all selected Pods fail until the experiment is deleted.
+func (factory *Factory) InjectPodFailure(
+	ctx context.Context,
+	target chaosmesh.PodSelectorSpec,
+) *ChaosMeshExperiment {
+	ensurePodPhaseSelectorIsSet(&target)
+
+	return factory.CreateExperiment(ctx,
+		&chaosmesh.PodChaos{
+			Name:      factory.RandStringRunes(32),
+			Namespace: factory.GetChaosNamespace(),
+			Labels:    factory.GetDefaultLabels(),
+			Spec: chaosmesh.PodChaosSpec{
+				Action:   chaosmesh.PodFailureAction,
+				Duration: new(ChaosDurationForever),
+				ContainerSelector: chaosmesh.ContainerSelector{
+					PodSelector: chaosmesh.PodSelector{
+						Selector: target,
+						Mode:     chaosmesh.AllMode,
+					},
+				},
+			},
+		})
 }

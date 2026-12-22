@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,8 +23,6 @@ package controllers
 import (
 	"context"
 	"fmt"
-
-	"k8s.io/utils/ptr"
 
 	fdbv1beta2 "github.com/FoundationDB/fdb-kubernetes-operator/v2/api/v1beta2"
 	"github.com/FoundationDB/fdb-kubernetes-operator/v2/internal"
@@ -246,7 +244,7 @@ var _ = Describe("add_process_groups", func() {
 			var excludedProcessGroupIDs map[fdbv1beta2.ProcessGroupID]fdbv1beta2.None
 
 			BeforeEach(func() {
-				cluster.Spec.AutomationOptions.UseLocalitiesForExclusion = ptr.To(true)
+				cluster.Spec.AutomationOptions.UseLocalitiesForExclusion = new(true)
 				adminClient, err := mock.NewMockAdminClient(cluster, k8sClient)
 				Expect(err).To(Succeed())
 
@@ -258,7 +256,7 @@ var _ = Describe("add_process_groups", func() {
 				excludedCnt := 100
 				exclusions := make([]fdbv1beta2.ProcessAddress, 0, excludedCnt)
 				excludedProcessGroupIDs = map[fdbv1beta2.ProcessGroupID]fdbv1beta2.None{}
-				for i := 0; i < excludedCnt; i++ {
+				for i := range excludedCnt {
 					processGroupID := fdbv1beta2.ProcessGroupID(fmt.Sprintf("storage-%d", i))
 					if _, ok := currentProcessGroupIDs[processGroupID]; ok {
 						continue

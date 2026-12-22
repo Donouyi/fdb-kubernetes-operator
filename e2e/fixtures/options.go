@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2023 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -52,6 +52,7 @@ type FactoryOptions struct {
 	fdbVersionTagMapping           string
 	synchronizationMode            string
 	nodeSelector                   string
+	monitorVersion                 string
 	enableChaosTests               bool
 	enableDataLoading              bool
 	cleanup                        bool
@@ -60,6 +61,7 @@ type FactoryOptions struct {
 	featureOperatorUnifiedImage    bool
 	featureOperatorServerSideApply bool
 	featureManagementAPI           bool
+	pinMonitorVersion              bool
 	dumpOperatorState              bool
 	defaultUnavailableThreshold    time.Duration
 }
@@ -206,6 +208,20 @@ func (options *FactoryOptions) BindFlags(fs *flag.FlagSet) {
 		"defines if the operator should make use of server side apply.",
 	)
 	fs.BoolVar(
+		&options.pinMonitorVersion,
+		"pin-monitor-version",
+		false,
+		"defines if the main container image of the created FDB clusters should be pinned to the version the cluster is created with, "+
+			"this keeps the image of the main container when the cluster is upgraded. Only used with the unified image.",
+	)
+	fs.StringVar(
+		&options.monitorVersion,
+		"monitor-version",
+		"",
+		"defines the version of the main container image that should be used for the created FDB clusters, independent of the version of the cluster. "+
+			"If set, this takes precedence over pin-monitor-version. Only used with the unified image.",
+	)
+	fs.BoolVar(
 		&options.featureManagementAPI,
 		"feature-management-api",
 		false,
@@ -284,12 +300,19 @@ func (options *FactoryOptions) validateFlags() error {
 		}
 	}
 
+	if options.monitorVersion != "" {
+		err := validateVersion("monitorVersion", options.monitorVersion)
+		if err != nil {
+			return err
+		}
+	}
+
 	upgradeString := options.upgradeString
 	if upgradeString == "" {
 		return nil
 	}
 
-	for _, upgradeTest := range strings.Split(upgradeString, ",") {
+	for upgradeTest := range strings.SplitSeq(upgradeString, ",") {
 		versions := strings.Split(upgradeTest, ":")
 		if len(versions) != 2 {
 			return fmt.Errorf(
@@ -371,8 +394,8 @@ func (options *FactoryOptions) validateFDBVersionTagMapping() error {
 		return nil
 	}
 
-	mappings := strings.Split(options.fdbVersionTagMapping, ",")
-	for _, mapping := range mappings {
+	mappings := strings.SplitSeq(options.fdbVersionTagMapping, ",")
+	for mapping := range mappings {
 		versionMapping := strings.Split(mapping, ":")
 		if len(versionMapping) != 2 {
 			return fmt.Errorf(

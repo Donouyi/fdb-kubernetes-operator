@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -298,7 +298,7 @@ func processGroupNeedsRemovalForPod(
 		}
 	}
 
-	if pod.ObjectMeta.Annotations[fdbv1beta2.LastSpecKey] == specHash {
+	if internal.PodHasDesiredSpec(cluster, pod, specHash) {
 		return false, nil
 	}
 
@@ -349,9 +349,9 @@ func processGroupNeedsRemovalForPod(
 		}
 
 		logger.Info("Replace process group",
-			"reason", "specHash has changed",
+			"reason", internal.GetSpecDifferenceReason(pod, specHash),
 			"desiredSpecHash", specHash,
-			"currentSpecHash", pod.ObjectMeta.Annotations[fdbv1beta2.LastSpecKey],
+			"currentSpecHash", pod.Annotations[fdbv1beta2.LastSpecKey],
 			"desiredSpec", base64.StdEncoding.EncodeToString(jsonSpec),
 		)
 		return true, nil

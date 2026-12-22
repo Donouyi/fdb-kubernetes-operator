@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,11 +21,11 @@
 package setup
 
 import (
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
 	"math"
+	"net/http"
 	"os"
 	"path"
 	"strconv"
@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/FoundationDB/fdb-kubernetes-operator/v2/pkg/podmanager"
+	"github.com/spf13/pflag"
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 
@@ -43,11 +44,18 @@ import (
 	"github.com/FoundationDB/fdb-kubernetes-operator/v2/fdbclient"
 	"github.com/FoundationDB/fdb-kubernetes-operator/v2/internal"
 	"gopkg.in/natefinch/lumberjack.v2"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
+	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -68,29 +76,38 @@ type Options struct {
 	CacheDatabaseStatus                bool
 	EnableNodeIndex                    bool
 	ReplaceOnSecurityContextChange     bool
-	MetricsAddr                        string
-	LeaderElectionID                   string
-	LogFile                            string
-	LogFilePermission                  string
-	LabelSelector                      string
-	ClusterLabelKeyForNodeTrigger      string
-	HealthProbeBindAddress             string
-	WatchNamespace                     string
-	PodUpdateMethod                    string
-	CliTimeout                         int
-	MaxCliTimeout                      int
-	MaxConcurrentReconciles            int
-	LogFileMaxSize                     int
-	LogFileMaxAge                      int
-	MaxNumberOfOldLogFiles             int
-	MinimumRecoveryTimeForExclusion    float64
-	MinimumRecoveryTimeForInclusion    float64
-	HighRunLoopBusyThreshold           float64
-	LogFileMinAge                      time.Duration
-	GetTimeout                         time.Duration
-	PostTimeout                        time.Duration
-	MaintenanceListStaleDuration       time.Duration
-	MaintenanceListWaitDuration        time.Duration
+	// AllowAutomountServiceAccountToken defines if the spec.AutomountServiceAccountToken setting in the user provided corev1.PodSpec
+	// can be set to true.
+	AllowAutomountServiceAccountToken bool
+	// AllowHostNetwork defines if a user is allowed to set the HostNetwork setting in the user provided corev1.PodSpec.
+	AllowHostNetwork bool
+	// AllowHostPID defines if a user is allowed to set the HostPID setting in the user provided corev1.PodSpec.
+	AllowHostPID bool
+	// AllowHostIPC defines if a user is allowed to set the HostIPC setting in the user provided corev1.PodSpec.
+	AllowHostIPC                    bool
+	MetricsAddr                     string
+	LeaderElectionID                string
+	LogFile                         string
+	LogFilePermission               string
+	LabelSelector                   string
+	ClusterLabelKeyForNodeTrigger   string
+	HealthProbeBindAddress          string
+	WatchNamespace                  string
+	PodUpdateMethod                 string
+	CliTimeout                      int
+	MaxCliTimeout                   int
+	MaxConcurrentReconciles         int
+	LogFileMaxSize                  int
+	LogFileMaxAge                   int
+	MaxNumberOfOldLogFiles          int
+	MinimumRecoveryTimeForExclusion float64
+	MinimumRecoveryTimeForInclusion float64
+	HighRunLoopBusyThreshold        float64
+	LogFileMinAge                   time.Duration
+	GetTimeout                      time.Duration
+	PostTimeout                     time.Duration
+	MaintenanceListStaleDuration    time.Duration
+	MaintenanceListWaitDuration     time.Duration
 	// GlobalSynchronizationWaitDuration is the wait time for the operator when the synchronization mode is set to
 	// global. The wait time defines the period where no updates for the according action should happen. Increasing the
 	// wait time will increase the chances that all updates are part of the list but will also delay the rollout of
@@ -111,11 +128,21 @@ type Options struct {
 	MinimumUptimeForCoordinatorChangeWithMissingProcess   time.Duration
 	MinimumUptimeForCoordinatorChangeWithUndesiredProcess time.Duration
 	MinimumUptimeForConfigurationChanges                  time.Duration
+	MaxReconcileErrorBackoff                              time.Duration
 	MinimumAgeForTerminalPodDeletion                      time.Duration
+	// AllowedAdditionalVolumeSources defines the allowed corev1.VolumeSources a user can define in the user provided
+	// corev1.PodSpec.
+	AllowedAdditionalVolumeSources []string
+	// AllowedAdditionalVolumeMounts defines the allowed volume mounts a user can define in the user provided
+	// corev1.PodSpec.
+	AllowedAdditionalVolumeMounts []string
+	// AllowedServiceAccountNames defines the allowed ServiceAccountNames. If set, this limits the ServiceAccountNames
+	// a user can specify.
+	AllowedServiceAccountNames []string
 }
 
 // BindFlags will parse the given flagset for the operator option flags
-func (o *Options) BindFlags(fs *flag.FlagSet) {
+func (o *Options) BindFlags(fs *pflag.FlagSet) {
 	fs.StringVar(
 		&o.MetricsAddr,
 		"metrics-addr",
@@ -357,10 +384,58 @@ func (o *Options) BindFlags(fs *flag.FlagSet) {
 		"the minimum uptime for the cluster before configuration changes are allowed.",
 	)
 	fs.DurationVar(
+		&o.MaxReconcileErrorBackoff,
+		"max-reconcile-error-backoff",
+		0,
+		"the maximum delay before a FoundationDBCluster reconciliation that returned an error is retried. Setting it to 0 uses the controller-runtime default. It must not be negative.",
+	)
+	fs.DurationVar(
 		&o.MinimumAgeForTerminalPodDeletion,
 		"minimum-age-for-terminal-pod-deletion",
 		30*time.Second,
 		"The minimum age of a terminal pod before it will be deleted.",
+	)
+	fs.BoolVar(
+		&o.AllowAutomountServiceAccountToken,
+		"allow-automount-service-account-token",
+		true,
+		"If set to false the user provided configuration can't set spec.AutomountServiceAccountToken to true.",
+	)
+	fs.BoolVar(
+		&o.AllowHostPID,
+		"allow-host-pid",
+		true,
+		"If set to false the user provided configuration can't set spec.HostPID to true.",
+	)
+	fs.BoolVar(
+		&o.AllowHostIPC,
+		"allow-host-ipc",
+		true,
+		"If set to false the user provided configuration can't set spec.HostIPC to true.",
+	)
+	fs.BoolVar(
+		&o.AllowHostNetwork,
+		"allow-host-network",
+		true,
+		"If set to false the user provided configuration can't set spec.HostNetwork to true.",
+	)
+	fs.StringArrayVar(
+		&o.AllowedAdditionalVolumeSources,
+		"allowed-additional-volume-sources",
+		nil,
+		"If set, the user provided configuration can only contain volumes of the allowed volume source type, e.g. emptyDir.",
+	)
+	fs.StringArrayVar(
+		&o.AllowedAdditionalVolumeMounts,
+		"allowed-additional-volume-mounts",
+		nil,
+		"If set, the user provided configuration can only contain volume mounts for the allowed volumes.",
+	)
+	fs.StringArrayVar(
+		&o.AllowedServiceAccountNames,
+		"allowed-service-account-names",
+		nil,
+		"If set, the user provided configuration can only contain a spec spec.ServiceAccountName from the allowed names.",
 	)
 }
 
@@ -441,7 +516,8 @@ func StartManager(
 	}
 
 	options := ctrl.Options{
-		Scheme: scheme,
+		Scheme:         scheme,
+		MapperProvider: newRESTMapper,
 		Metrics: metricsserver.Options{
 			// TODO (johscheuer): Fix: https://github.com/FoundationDB/fdb-kubernetes-operator/issues/1258
 			BindAddress: operatorOpts.MetricsAddr,
@@ -453,13 +529,15 @@ func StartManager(
 		RetryPeriod:            &operatorOpts.RetryPeriod,
 		Cache:                  cacheOptions,
 		HealthProbeBindAddress: operatorOpts.HealthProbeBindAddress,
-		ReadinessEndpointName:  operatorOpts.HealthProbeBindAddress,
-		LivenessEndpointName:   operatorOpts.HealthProbeBindAddress,
 	}
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), options)
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
+		os.Exit(1)
+	}
+	if err := mgr.AddHealthzCheck("ping", healthz.Ping); err != nil {
+		setupLog.Error(err, "unable to register health check")
 		os.Exit(1)
 	}
 
@@ -476,6 +554,7 @@ func StartManager(
 		os.Exit(1)
 	}
 
+	allowedPodModifications := operatorOpts.generateAllowedPodModifications()
 	if clusterReconciler != nil {
 		clusterReconciler.Client = mgr.GetClient()
 		clusterReconciler.Recorder = mgr.GetEventRecorderFor("foundationdbcluster-controller")
@@ -504,7 +583,10 @@ func StartManager(
 		clusterReconciler.MinimumUptimeForCoordinatorChangeWithMissingProcess = operatorOpts.MinimumUptimeForCoordinatorChangeWithMissingProcess
 		clusterReconciler.MinimumUptimeForCoordinatorChangeWithUndesiredProcess = operatorOpts.MinimumUptimeForCoordinatorChangeWithUndesiredProcess
 		clusterReconciler.MinimumUptimeForConfigurationChanges = operatorOpts.MinimumUptimeForConfigurationChanges
+		clusterReconciler.MaxReconcileErrorBackoff = operatorOpts.MaxReconcileErrorBackoff
 		clusterReconciler.MinimumAgeForTerminalPodDeletion = operatorOpts.MinimumAgeForTerminalPodDeletion
+		clusterReconciler.AllowedPodModifications = allowedPodModifications
+
 		// If the provided PodLifecycleManager supports the update method, we can set the desired update method, otherwise the
 		// update method will be ignored.
 		castedPodManager, ok := clusterReconciler.PodLifecycleManager.(podmanager.PodLifecycleManagerWithPodUpdateMethod)
@@ -538,6 +620,8 @@ func StartManager(
 		backupReconciler.DatabaseClientProvider = fdbclient.NewDatabaseClientProvider(logger)
 		backupReconciler.Log = logr.WithName("controllers").WithName("FoundationDBBackup")
 		backupReconciler.ServerSideApply = operatorOpts.ServerSideApply
+		backupReconciler.AllowedPodModifications = allowedPodModifications
+		backupReconciler.MinimumAgeForTerminalPodDeletion = operatorOpts.MinimumAgeForTerminalPodDeletion
 
 		if err := backupReconciler.SetupWithManager(
 			mgr,
@@ -582,6 +666,70 @@ func StartManager(
 	// +kubebuilder:scaffold:builder
 	setupLog.Info("setup manager")
 	return mgr, nil
+}
+
+func newRESTMapper(config *rest.Config, httpClient *http.Client) (meta.RESTMapper, error) {
+	dynamicMapper, err := apiutil.NewDynamicRESTMapper(config, httpClient)
+	if err != nil {
+		return nil, err
+	}
+
+	// Known resource mappings must not depend on API discovery during setup or metrics collection
+	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{
+		corev1.SchemeGroupVersion, appsv1.SchemeGroupVersion, fdbv1beta2.GroupVersion,
+	})
+	for _, kind := range []schema.GroupVersionKind{
+		corev1.SchemeGroupVersion.WithKind("Pod"),
+		corev1.SchemeGroupVersion.WithKind("PersistentVolumeClaim"),
+		corev1.SchemeGroupVersion.WithKind("ConfigMap"),
+		corev1.SchemeGroupVersion.WithKind("Service"),
+		appsv1.SchemeGroupVersion.WithKind("Deployment"),
+		fdbv1beta2.GroupVersion.WithKind("FoundationDBCluster"),
+		fdbv1beta2.GroupVersion.WithKind("FoundationDBBackup"),
+		fdbv1beta2.GroupVersion.WithKind("FoundationDBRestore"),
+	} {
+		mapper.Add(kind, meta.RESTScopeNamespace)
+		// Namespace caches resolve the list kind's scope before selecting a cache
+		mapper.Add(kind.GroupVersion().WithKind(kind.Kind+"List"), meta.RESTScopeNamespace)
+	}
+	mapper.Add(corev1.SchemeGroupVersion.WithKind("Node"), meta.RESTScopeRoot)
+	mapper.Add(corev1.SchemeGroupVersion.WithKind("NodeList"), meta.RESTScopeRoot)
+	return meta.FirstHitRESTMapper{
+		MultiRESTMapper: meta.MultiRESTMapper{mapper, dynamicMapper},
+	}, nil
+}
+
+// generateAllowedPodModifications will generate the *internal.AllowedPodModifications based on the provided configuration.
+func (o *Options) generateAllowedPodModifications() *fdbv1beta2.AllowedPodModifications {
+	allowedPodModifications := &fdbv1beta2.AllowedPodModifications{
+		AllowAutomountServiceAccountToken: new(o.AllowAutomountServiceAccountToken),
+		AllowHostNetwork:                  new(o.AllowHostNetwork),
+		AllowHostPID:                      new(o.AllowHostPID),
+		AllowHostIPC:                      new(o.AllowHostIPC),
+		AllowedServiceAccountNames:        map[string]fdbv1beta2.None{},
+		AllowedAdditionalVolumeSources:    map[string]fdbv1beta2.None{},
+		AllowedAdditionalVolumeMounts:     map[string]fdbv1beta2.None{},
+	}
+
+	if len(o.AllowedServiceAccountNames) > 0 {
+		for _, allowedServiceAccountName := range o.AllowedServiceAccountNames {
+			allowedPodModifications.AllowedServiceAccountNames[allowedServiceAccountName] = fdbv1beta2.None{}
+		}
+	}
+
+	if len(o.AllowedAdditionalVolumeSources) > 0 {
+		for _, allowedAdditionalVolumeSource := range o.AllowedAdditionalVolumeSources {
+			allowedPodModifications.AllowedAdditionalVolumeSources[allowedAdditionalVolumeSource] = fdbv1beta2.None{}
+		}
+	}
+
+	if len(o.AllowedAdditionalVolumeMounts) > 0 {
+		for _, allowedAdditionalVolumeMount := range o.AllowedAdditionalVolumeMounts {
+			allowedPodModifications.AllowedAdditionalVolumeMounts[allowedAdditionalVolumeMount] = fdbv1beta2.None{}
+		}
+	}
+
+	return allowedPodModifications
 }
 
 // MoveFDBBinaries moves FDB binaries that are pulled from setup containers into

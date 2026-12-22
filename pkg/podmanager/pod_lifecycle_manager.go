@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2020-2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -178,7 +178,7 @@ func (manager *StandardPodLifecycleManager) GetPods(
 	for _, pod := range pods.Items {
 		ownedByCluster := !cluster.ShouldFilterOnOwnerReferences()
 		if !ownedByCluster {
-			for _, reference := range pod.ObjectMeta.OwnerReferences {
+			for _, reference := range pod.OwnerReferences {
 				if reference.UID == cluster.UID {
 					ownedByCluster = true
 					break

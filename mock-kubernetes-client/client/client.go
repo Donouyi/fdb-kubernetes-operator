@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -130,7 +130,7 @@ func NewMockClientWithHooksAndIndexes(
 
 		nodeName := fmt.Sprintf("%s-node", pod.Name)
 		node := corev1.Node{
-			ObjectMeta: metav1.ObjectMeta{Name: nodeName},
+			Name: nodeName,
 		}
 		err := client.Get(ctx, ctrlClient.ObjectKey{Name: nodeName}, &node)
 		if pod.Spec.NodeName == "" { // Do not override user-set NodeName so that we can simulate multiple pods on a single node
@@ -258,13 +258,13 @@ func (client *MockClient) Delete(
 	return client.fakeClient.Delete(ctx, object, options...)
 }
 
-func getMapFromObject(object ctrlClient.Object) (map[string]interface{}, error) {
+func getMapFromObject(object ctrlClient.Object) (map[string]any, error) {
 	jsonData, err := json.Marshal(object)
 	if err != nil {
 		return nil, err
 	}
 
-	newMap := make(map[string]interface{})
+	newMap := make(map[string]any)
 	err = json.Unmarshal(jsonData, &newMap)
 	if err != nil {
 		return nil, err
@@ -435,10 +435,8 @@ func buildEvent(
 	objectMeta, _ := meta.Accessor(object)
 
 	return &corev1.Event{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: objectMeta.GetNamespace(),
-			Name:      fmt.Sprintf("%s-%v", eventType, uuid.NewUUID()),
-		},
+		Namespace: objectMeta.GetNamespace(),
+		Name:      fmt.Sprintf("%s-%v", eventType, uuid.NewUUID()),
 		InvolvedObject: corev1.ObjectReference{
 			Namespace: objectMeta.GetNamespace(),
 			Name:      objectMeta.GetName(),
@@ -467,7 +465,7 @@ func (client *MockClient) Eventf(
 	eventType string,
 	reason string,
 	messageFormat string,
-	args ...interface{},
+	args ...any,
 ) {
 	client.createEvent(buildEvent(object, eventType, reason, fmt.Sprintf(messageFormat, args...)))
 }
@@ -479,7 +477,7 @@ func (client *MockClient) PastEventf(
 	eventType string,
 	reason string,
 	messageFormat string,
-	args ...interface{},
+	args ...any,
 ) {
 	event := buildEvent(object, eventType, reason, fmt.Sprintf(messageFormat, args...))
 	event.EventTime = metav1.MicroTime(timestamp)
@@ -493,10 +491,10 @@ func (client *MockClient) AnnotatedEventf(
 	eventType string,
 	reason string,
 	messageFormat string,
-	args ...interface{},
+	args ...any,
 ) {
 	event := buildEvent(object, eventType, reason, fmt.Sprintf(messageFormat, args...))
-	event.ObjectMeta.Annotations = annotations
+	event.Annotations = annotations
 	client.createEvent(event)
 }
 

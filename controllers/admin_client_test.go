@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2018-2020 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -30,7 +30,6 @@ import (
 	"github.com/FoundationDB/fdb-kubernetes-operator/v2/pkg/fdbadminclient/mock"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/utils/ptr"
 )
 
 var _ = Describe("admin_client_test", func() {
@@ -40,7 +39,7 @@ var _ = Describe("admin_client_test", func() {
 
 	BeforeEach(func() {
 		cluster = internal.CreateDefaultCluster()
-		cluster.Spec.Routing.UseDNSInClusterFile = ptr.To(false)
+		cluster.Spec.Routing.UseDNSInClusterFile = new(false)
 		Expect(k8sClient.Create(context.TODO(), cluster)).NotTo(HaveOccurred())
 
 		result, err := reconcileCluster(cluster)
@@ -71,23 +70,19 @@ var _ = Describe("admin_client_test", func() {
 					Expect(
 						status.Cluster.DatabaseConfiguration,
 					).To(Equal(fdbv1beta2.DatabaseConfiguration{
-						RedundancyMode: fdbv1beta2.RedundancyModeDouble,
-						StorageEngine:  fdbv1beta2.StorageEngineSSD2,
-						UsableRegions:  1,
-						RoleCounts: fdbv1beta2.RoleCounts{
-							Logs:          3,
-							Proxies:       3,
-							CommitProxies: 0,
-							GrvProxies:    0,
-							Resolvers:     1,
-							LogRouters:    -1,
-							RemoteLogs:    -1,
-						},
-						VersionFlags: fdbv1beta2.VersionFlags{
-							LogSpill: 2,
-						},
+						RedundancyMode:                 fdbv1beta2.RedundancyModeDouble,
+						StorageEngine:                  fdbv1beta2.StorageEngineSSD2,
+						UsableRegions:                  1,
+						Logs:                           3,
+						Proxies:                        3,
+						CommitProxies:                  0,
+						GrvProxies:                     0,
+						Resolvers:                      1,
+						LogRouters:                     -1,
+						RemoteLogs:                     -1,
+						LogSpill:                       2,
 						PerpetualStorageWiggleEngine:   &noneEngine,
-						PerpetualStorageWiggleLocality: ptr.To("0"),
+						PerpetualStorageWiggleLocality: new("0"),
 						StorageMigrationType:           &migrationTypeDisabled,
 					}))
 
@@ -115,6 +110,7 @@ var _ = Describe("admin_client_test", func() {
 						Locality: map[string]string{
 							"instance_id": string(pickedProcessGroup.ProcessGroupID),
 							"zoneid":      zoneID,
+							"machineid":   zoneID + "-node",
 							"dcid":        "",
 						},
 						Version:       cluster.GetRunningVersion(),
@@ -129,7 +125,7 @@ var _ = Describe("admin_client_test", func() {
 			var processID, podName string
 
 			BeforeEach(func() {
-				cluster.Spec.Routing.DefineDNSLocalityFields = ptr.To(true)
+				cluster.Spec.Routing.DefineDNSLocalityFields = new(true)
 				Expect(k8sClient.Update(context.TODO(), cluster)).NotTo(HaveOccurred())
 				pickedProcessGroup := internal.PickProcessGroups(cluster, fdbv1beta2.ProcessClassStorage, 1)[0]
 				podName = pickedProcessGroup.GetPodName(cluster)
@@ -198,7 +194,7 @@ var _ = Describe("admin_client_test", func() {
 							BackupName:  "test-backup",
 							AccountName: "@test",
 						},
-						SnapshotPeriodSeconds: ptr.To(10),
+						SnapshotPeriodSeconds: new(10),
 					},
 				}
 
@@ -214,8 +210,8 @@ var _ = Describe("admin_client_test", func() {
 				).To(Equal(map[string]fdbv1beta2.FoundationDBStatusBackupTag{
 					"default": {
 						CurrentContainer: backupURL,
-						RunningBackup:    ptr.To(true),
-						Restorable:       ptr.To(true),
+						RunningBackup:    new(true),
+						Restorable:       new(true),
 					},
 				}))
 			})
@@ -254,8 +250,8 @@ var _ = Describe("admin_client_test", func() {
 					).To(Equal(map[string]fdbv1beta2.FoundationDBStatusBackupTag{
 						"default": {
 							CurrentContainer: backupURL,
-							RunningBackup:    ptr.To(false),
-							Restorable:       ptr.To(true),
+							RunningBackup:    new(false),
+							Restorable:       new(true),
 						},
 					}))
 				})
@@ -268,8 +264,20 @@ var _ = Describe("admin_client_test", func() {
 		var backup *fdbv1beta2.FoundationDBBackup
 
 		JustBeforeEach(func() {
-			status, err = mockAdminClient.GetBackupStatus()
+			status, err = mockAdminClient.GetBackupStatus(backup)
 			Expect(err).NotTo(HaveOccurred())
+		})
+
+		BeforeEach(func() {
+			backup = &fdbv1beta2.FoundationDBBackup{
+				Spec: fdbv1beta2.FoundationDBBackupSpec{
+					BlobStoreConfiguration: &fdbv1beta2.BlobStoreConfiguration{
+						BackupName:  "test-backup",
+						AccountName: "@test",
+					},
+					SnapshotPeriodSeconds: new(10),
+				},
+			}
 		})
 
 		Context("with a basic cluster", func() {
@@ -282,16 +290,6 @@ var _ = Describe("admin_client_test", func() {
 
 		Context("with a backup running", func() {
 			BeforeEach(func() {
-				backup = &fdbv1beta2.FoundationDBBackup{
-					Spec: fdbv1beta2.FoundationDBBackupSpec{
-						BlobStoreConfiguration: &fdbv1beta2.BlobStoreConfiguration{
-							BackupName:  "test-backup",
-							AccountName: "@test",
-						},
-						SnapshotPeriodSeconds: ptr.To(10),
-					},
-				}
-
 				Expect(mockAdminClient.StartBackup(backup)).To(Succeed())
 			})
 
@@ -306,8 +304,7 @@ var _ = Describe("admin_client_test", func() {
 
 			Context("with a paused backup", func() {
 				BeforeEach(func() {
-					err = mockAdminClient.PauseBackups()
-					Expect(err).NotTo(HaveOccurred())
+					Expect(mockAdminClient.PauseBackups()).To(Succeed())
 				})
 
 				It("should mark the backup as paused", func() {
@@ -338,7 +335,7 @@ var _ = Describe("admin_client_test", func() {
 
 			Context("with a modification to the snapshot time", func() {
 				BeforeEach(func() {
-					backup.Spec.SnapshotPeriodSeconds = ptr.To(20)
+					backup.Spec.SnapshotPeriodSeconds = new(20)
 					backup.Spec.BlobStoreConfiguration = &fdbv1beta2.BlobStoreConfiguration{
 						BackupName:  "test-backup",
 						AccountName: "@test",

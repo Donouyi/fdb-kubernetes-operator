@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -40,7 +40,7 @@ var _ = Describe("replace_failed_process_groups", func() {
 
 	BeforeEach(func() {
 		cluster = internal.CreateDefaultCluster()
-		cluster.Spec.AutomationOptions.Replacements.FaultDomainBasedReplacements = ptr.To(
+		cluster.Spec.AutomationOptions.Replacements.FaultDomainBasedReplacements = new(
 			false,
 		)
 		Expect(k8sClient.Create(ctx.TODO(), cluster)).NotTo(HaveOccurred())
@@ -58,7 +58,7 @@ var _ = Describe("replace_failed_process_groups", func() {
 		BeforeEach(func() {
 			cluster.Spec.AutomationOptions.Replacements.TaintReplacementOptions = []fdbv1beta2.TaintReplacementOption{
 				{
-					Key:               ptr.To("foundationdb.org/testing"),
+					Key:               new("foundationdb.org/testing"),
 					DurationInSeconds: ptr.To[int64](10),
 				},
 			}
@@ -190,7 +190,7 @@ var _ = Describe("replace_failed_process_groups", func() {
 
 			BeforeEach(func() {
 				targetProcessGroups = make([]fdbv1beta2.ProcessGroupID, 2)
-				for i := 0; i < 2; i++ {
+				for i := range 2 {
 					targetProcessGroup := cluster.Status.ProcessGroups[i]
 					timestamp := time.Now().Add(-10 * time.Minute).Unix()
 					targetProcessGroup.UpdateCondition(fdbv1beta2.NodeTaintDetected, true)
@@ -235,7 +235,7 @@ var _ = Describe("replace_failed_process_groups", func() {
 				BeforeEach(func() {
 					val := intstr.FromInt(10)
 					cluster.Spec.AutomationOptions.Replacements.MaxFaultDomainsWithTaintedProcessGroups = &val
-					cluster.Spec.AutomationOptions.Replacements.MaxConcurrentReplacements = ptr.To(
+					cluster.Spec.AutomationOptions.Replacements.MaxConcurrentReplacements = new(
 						10,
 					)
 					cluster.Spec.AutomationOptions.RemovalMode = fdbv1beta2.PodUpdateModeAll
@@ -499,7 +499,7 @@ var _ = Describe("replace_failed_process_groups", func() {
 
 					When("max concurrent replacements is set to two", func() {
 						BeforeEach(func() {
-							cluster.Spec.AutomationOptions.Replacements.MaxConcurrentReplacements = ptr.To(
+							cluster.Spec.AutomationOptions.Replacements.MaxConcurrentReplacements = new(
 								2,
 							)
 						})
@@ -520,7 +520,7 @@ var _ = Describe("replace_failed_process_groups", func() {
 
 					When("max concurrent replacements is set to zero", func() {
 						BeforeEach(func() {
-							cluster.Spec.AutomationOptions.Replacements.MaxConcurrentReplacements = ptr.To(
+							cluster.Spec.AutomationOptions.Replacements.MaxConcurrentReplacements = new(
 								0,
 							)
 						})
@@ -564,7 +564,7 @@ var _ = Describe("replace_failed_process_groups", func() {
 
 					When("addresses are used for exclusions", func() {
 						BeforeEach(func() {
-							cluster.Spec.AutomationOptions.UseLocalitiesForExclusion = ptr.To(
+							cluster.Spec.AutomationOptions.UseLocalitiesForExclusion = new(
 								false,
 							)
 						})
@@ -603,8 +603,9 @@ var _ = Describe("replace_failed_process_groups", func() {
 									{
 										Primary: true,
 										State: fdbv1beta2.FoundationDBStatusDataState{
-											Healthy:              false,
-											MinReplicasRemaining: 2,
+											Healthy: false,
+											// The cluster uses double replication and one shard is down.
+											MinReplicasRemaining: 1,
 										},
 									},
 								}
@@ -650,7 +651,7 @@ var _ = Describe("replace_failed_process_groups", func() {
 						BeforeEach(func() {
 							cluster.Spec.Version = fdbv1beta2.Versions.SupportsLocalityBasedExclusions71.String()
 							cluster.Status.RunningVersion = fdbv1beta2.Versions.SupportsLocalityBasedExclusions71.String()
-							cluster.Spec.AutomationOptions.UseLocalitiesForExclusion = ptr.To(
+							cluster.Spec.AutomationOptions.UseLocalitiesForExclusion = new(
 								true,
 							)
 						})
@@ -852,7 +853,7 @@ var _ = Describe("replace_failed_process_groups", func() {
 			var secondProcessGroup *fdbv1beta2.ProcessGroupStatus
 
 			BeforeEach(func() {
-				cluster.Spec.AutomationOptions.Replacements.FaultDomainBasedReplacements = ptr.To(
+				cluster.Spec.AutomationOptions.Replacements.FaultDomainBasedReplacements = new(
 					true,
 				)
 				Expect(k8sClient.Update(ctx.TODO(), cluster)).NotTo(HaveOccurred())
@@ -1108,7 +1109,7 @@ var _ = Describe("replace_failed_process_groups", func() {
 
 					When("max concurrent replacements is set to two", func() {
 						BeforeEach(func() {
-							cluster.Spec.AutomationOptions.Replacements.MaxConcurrentReplacements = ptr.To(
+							cluster.Spec.AutomationOptions.Replacements.MaxConcurrentReplacements = new(
 								2,
 							)
 						})
@@ -1129,7 +1130,7 @@ var _ = Describe("replace_failed_process_groups", func() {
 
 					When("max concurrent replacements is set to zero", func() {
 						BeforeEach(func() {
-							cluster.Spec.AutomationOptions.Replacements.MaxConcurrentReplacements = ptr.To(
+							cluster.Spec.AutomationOptions.Replacements.MaxConcurrentReplacements = new(
 								0,
 							)
 						})
@@ -1175,7 +1176,7 @@ var _ = Describe("replace_failed_process_groups", func() {
 
 					When("addresses are used for exclusion", func() {
 						BeforeEach(func() {
-							cluster.Spec.AutomationOptions.UseLocalitiesForExclusion = ptr.To(
+							cluster.Spec.AutomationOptions.UseLocalitiesForExclusion = new(
 								false,
 							)
 						})
@@ -1214,8 +1215,9 @@ var _ = Describe("replace_failed_process_groups", func() {
 									{
 										Primary: true,
 										State: fdbv1beta2.FoundationDBStatusDataState{
-											Healthy:              false,
-											MinReplicasRemaining: 2,
+											Healthy: false,
+											// The cluster uses double replication and one shard is down.
+											MinReplicasRemaining: 1,
 										},
 									},
 								}
@@ -1260,7 +1262,7 @@ var _ = Describe("replace_failed_process_groups", func() {
 					When("the cluster uses localities for exclusions", func() {
 						BeforeEach(func() {
 							cluster.Spec.Version = fdbv1beta2.Versions.SupportsLocalityBasedExclusions71.String()
-							cluster.Spec.AutomationOptions.UseLocalitiesForExclusion = ptr.To(
+							cluster.Spec.AutomationOptions.UseLocalitiesForExclusion = new(
 								true,
 							)
 							cluster.Status.RunningVersion = fdbv1beta2.Versions.SupportsLocalityBasedExclusions71.String()

@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2020-2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -78,13 +78,13 @@ func (r *FoundationDBRestoreReconciler) Reconcile(
 		uuid.NewUUID(),
 	)
 
-	subReconcilers := []restoreSubReconciler{
+	restoreSubReconcilers := []restoreSubReconciler{
 		updateRestoreStatus{},
 		startRestore{},
 		updateRestoreStatus{},
 	}
 
-	for _, subReconciler := range subReconcilers {
+	for _, subReconciler := range restoreSubReconcilers {
 		req := subReconciler.reconcile(ctx, r, restore)
 		if req == nil {
 			continue
@@ -127,7 +127,7 @@ func (r *FoundationDBRestoreReconciler) adminClientForRestore(
 	err := r.Get(
 		ctx,
 		types.NamespacedName{
-			Namespace: restore.ObjectMeta.Namespace,
+			Namespace: restore.Namespace,
 			Name:      restore.Spec.DestinationClusterName,
 		},
 		cluster,
@@ -206,15 +206,11 @@ func (r *FoundationDBRestoreReconciler) updateOrApply(
 		// support for server side apply which should be enough for the status use case. The controller runtime added
 		// support for typed ApplyConfiguration, we could transition this setup to make use of the typed ApplyConfiguration.
 		patch := &fdbv1beta2.FoundationDBRestore{
-			TypeMeta: metav1.TypeMeta{
-				Kind:       restore.Kind,
-				APIVersion: restore.APIVersion,
-			},
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      restore.Name,
-				Namespace: restore.Namespace,
-			},
-			Status: restore.Status,
+			Kind:       restore.Kind,
+			APIVersion: restore.APIVersion,
+			Name:       restore.Name,
+			Namespace:  restore.Namespace,
+			Status:     restore.Status,
 		}
 
 		return applyResource(ctx, r, patch)

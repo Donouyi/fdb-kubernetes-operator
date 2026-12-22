@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2023 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,6 +21,8 @@
 package fixtures
 
 import (
+	"context"
+
 	fdbv1beta2 "github.com/FoundationDB/fdb-kubernetes-operator/v2/api/v1beta2"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -30,17 +32,20 @@ import (
 
 // GenerateFDBClusterSpec will generate a *fdbv1beta2.FoundationDBCluster based on the input ClusterConfig.
 func (factory *Factory) GenerateFDBClusterSpec(
+	ctx context.Context,
 	config *ClusterConfig,
 ) *fdbv1beta2.FoundationDBCluster {
-	config.SetDefaults(factory)
+	config.SetDefaults(ctx, factory)
 
 	return factory.createFDBClusterSpec(
+		ctx,
 		config,
 		config.CreateDatabaseConfiguration())
 }
 
 // High Level Cluster Spec Supplied by Operator.
 func (factory *Factory) createFDBClusterSpec(
+	ctx context.Context,
 	config *ClusterConfig,
 	databaseConfiguration fdbv1beta2.DatabaseConfiguration,
 ) *fdbv1beta2.FoundationDBCluster {
@@ -69,14 +74,12 @@ func (factory *Factory) createFDBClusterSpec(
 	}
 
 	return &fdbv1beta2.FoundationDBCluster{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      config.Name,
-			Namespace: config.Namespace,
-		},
+		Name:      config.Name,
+		Namespace: config.Namespace,
 		Spec: fdbv1beta2.FoundationDBClusterSpec{
 			MinimumUptimeSecondsForBounce: 30,
 			Version:                       config.GetVersion(),
-			Processes:                     factory.createProcesses(config),
+			Processes:                     factory.createProcesses(ctx, config),
 			DatabaseConfiguration:         databaseConfiguration,
 			StorageServersPerPod:          config.StorageServerPerPod,
 			LogServersPerPod:              config.LogServersPerPod,
@@ -91,18 +94,18 @@ func (factory *Factory) createFDBClusterSpec(
 			FaultDomain: faultDomain,
 			AutomationOptions: fdbv1beta2.FoundationDBClusterAutomationOptions{
 				// We have to wait long enough to ensure the operator is not recreating too many Pods at the same time.
-				WaitBetweenRemovalsSeconds: ptr.To(0),
+				WaitBetweenRemovalsSeconds: new(0),
 				Replacements: fdbv1beta2.AutomaticReplacementOptions{
-					Enabled: ptr.To(true),
+					Enabled: new(true),
 					// Setting this to 10 minutes is reasonable to prevent the operator recreating Pods when they wait for
 					// new ec2 instances.
-					FailureDetectionTimeSeconds: ptr.To(600),
+					FailureDetectionTimeSeconds: new(600),
 					// Setting TaintReplacementTimeSeconds as half of FailureDetectionTimeSeconds to make taint replacement faster
-					TaintReplacementTimeSeconds: ptr.To(150),
-					MaxConcurrentReplacements:   ptr.To(2),
+					TaintReplacementTimeSeconds: new(150),
+					MaxConcurrentReplacements:   new(2),
 				},
 				MaintenanceModeOptions: fdbv1beta2.MaintenanceModeOptions{
-					UseMaintenanceModeChecker: ptr.To(config.UseMaintenanceMode),
+					UseMaintenanceModeChecker: new(config.UseMaintenanceMode),
 				},
 				// Allow the operator to remove all Pods that are excluded and marked for deletion to remove at once.
 				RemovalMode: fdbv1beta2.PodUpdateModeAll,
@@ -110,12 +113,12 @@ func (factory *Factory) createFDBClusterSpec(
 					"fdb-kubernetes-operator",
 				},
 				UseLocalitiesForExclusion: config.UseLocalityBasedExclusions,
-				SynchronizationMode:       ptr.To(string(config.SynchronizationMode)),
+				SynchronizationMode:       new(string(config.SynchronizationMode)),
 				DatabaseInteractionMode:   databaseInteractionMode,
 			},
 			Routing: fdbv1beta2.RoutingConfig{
 				UseDNSInClusterFile: config.UseDNS,
-				HeadlessService: ptr.To(
+				HeadlessService: new(
 					true,
 				), // to make switching between hostname <-> IP smooth
 			},
@@ -183,10 +186,8 @@ func (factory *Factory) createPodTemplate(
 	}
 
 	return &corev1.PodTemplateSpec{
-		ObjectMeta: metav1.ObjectMeta{
-			// Tell the cluster autoscaler never to remove a node that an FDB pod is running on.
-			Annotations: annotations,
-		},
+		// Tell the cluster autoscaler never to remove a node that an FDB pod is running on.
+		Annotations: annotations,
 		Spec: corev1.PodSpec{
 			ServiceAccountName: foundationdbServiceAccount,
 			NodeSelector:       config.NodeSelector,
@@ -225,9 +226,9 @@ func (factory *Factory) createPodTemplate(
 					ImagePullPolicy: factory.getImagePullPolicy(),
 					Resources:       mainContainerResources,
 					SecurityContext: &corev1.SecurityContext{
-						Privileged:               ptr.To(true),
-						AllowPrivilegeEscalation: ptr.To(true), // for performance profiling
-						ReadOnlyRootFilesystem: ptr.To(
+						Privileged:               new(true),
+						AllowPrivilegeEscalation: new(true), // for performance profiling
+						ReadOnlyRootFilesystem: new(
 							false,
 						), // to allow I/O chaos to succeed
 					},
@@ -271,7 +272,7 @@ func (factory *Factory) createPodTemplate(
 					SecurityContext: &corev1.SecurityContext{
 						//Privileged:               ptr.To(true),
 						//AllowPrivilegeEscalation: ptr.To(true), // for performance profiling
-						ReadOnlyRootFilesystem: ptr.To(
+						ReadOnlyRootFilesystem: new(
 							false,
 						), // to allow I/O chaos to succeed
 					},
@@ -308,10 +309,8 @@ func (factory *Factory) createPodTemplate(
 			Volumes: []corev1.Volume{
 				{
 					Name: "fdb-certs",
-					VolumeSource: corev1.VolumeSource{
-						Secret: &corev1.SecretVolumeSource{
-							SecretName: factory.GetSecretName(),
-						},
+					Secret: &corev1.SecretVolumeSource{
+						SecretName: factory.GetSecretName(),
 					},
 				},
 			},
@@ -321,9 +320,10 @@ func (factory *Factory) createPodTemplate(
 
 // createProcesses will generate the ProcessSettings for the cluster configuration.
 func (factory *Factory) createProcesses(
+	ctx context.Context,
 	config *ClusterConfig,
 ) map[fdbv1beta2.ProcessClass]fdbv1beta2.ProcessSettings {
-	claimTemplate := config.generateVolumeClaimTemplate(factory.GetDefaultStorageClass())
+	claimTemplate := config.generateVolumeClaimTemplate(factory.GetDefaultStorageClass(ctx))
 	return map[fdbv1beta2.ProcessClass]fdbv1beta2.ProcessSettings{
 		fdbv1beta2.ProcessClassGeneral: {
 			PodTemplate: factory.createPodTemplate(

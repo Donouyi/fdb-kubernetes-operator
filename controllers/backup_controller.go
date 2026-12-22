@@ -3,7 +3,7 @@
  *
  * This source file is part of the FoundationDB open source project
  *
- * Copyright 2020-2021 Apple Inc. and the FoundationDB project authors
+ * Copyright 2018-2026 Apple Inc. and the FoundationDB project authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -26,10 +26,11 @@ import (
 	"time"
 
 	fdbv1beta2 "github.com/FoundationDB/fdb-kubernetes-operator/v2/api/v1beta2"
-	"github.com/FoundationDB/fdb-kubernetes-operator/v2/internal"
+	"github.com/FoundationDB/fdb-kubernetes-operator/v2/internal/errors"
 	"github.com/FoundationDB/fdb-kubernetes-operator/v2/pkg/fdbadminclient"
 	"github.com/go-logr/logr"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -49,6 +50,12 @@ type FoundationDBBackupReconciler struct {
 	InSimulation           bool
 	DatabaseClientProvider fdbadminclient.DatabaseClientProvider
 	ServerSideApply        bool
+	// AllowedPodModifications defines the pod modification that are allowed for the user provided configuration. If a field
+	// is unset in AllowedPodModifications, we allow everything to not break the current setups. In a new major release we could
+	// change this and enforce that fields are only allowed to change if the according AllowedPodModifications is set.
+	AllowedPodModifications *fdbv1beta2.AllowedPodModifications
+	// MinimumAgeForTerminalPodDeletion defines the minimum age of a terminal pod before it will be deleted.
+	MinimumAgeForTerminalPodDeletion time.Duration
 }
 
 // +kubebuilder:rbac:groups=apps.foundationdb.org,resources=foundationdbbackups,verbs=get;list;watch;create;update;patch;delete
@@ -84,7 +91,7 @@ func (r *FoundationDBBackupReconciler) Reconcile(
 		return ctrl.Result{}, err
 	}
 
-	originalGeneration := backup.ObjectMeta.Generation
+	originalGeneration := backup.Generation
 	backupLog := globalControllerLogger.WithValues(
 		"namespace",
 		backup.Namespace,
@@ -107,18 +114,79 @@ func (r *FoundationDBBackupReconciler) Reconcile(
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, err
 	}
 
+	err = backup.Validate(r.AllowedPodModifications)
+	if err != nil {
+		r.Recorder.Event(
+			backup,
+			corev1.EventTypeWarning,
+			"FoundationDBBackup not valid",
+			err.Error(),
+		)
+		return ctrl.Result{}, fmt.Errorf("FoundationDBBackup is not valid: %w", err)
+	}
+
+	if backup.Spec.BlobStoreConfiguration != nil {
+		duplicates, malformed := backup.Spec.BlobStoreConfiguration.InvalidURLParameters()
+		if len(duplicates) > 0 {
+			backupLog.Info(
+				"Duplicate URL parameters found in blob store configuration, only the last value of each is used, earlier values are ignored",
+				"duplicatedParameters",
+				duplicates,
+			)
+		}
+
+		if len(malformed) > 0 {
+			backupLog.Info(
+				"Malformed URL parameters found in blob store configuration, expected format is key=value, "+
+					"these parameters are ignored",
+				"malformedParameters",
+				malformed,
+			)
+		}
+	}
+
+	var delayedRequeueDuration time.Duration
+	var delayedRequeue bool
+
 	for _, subReconciler := range backupSubReconcilers {
 		req := subReconciler.reconcile(ctx, r, backup)
 		if req == nil {
 			continue
 		}
 
+		if req.delayedRequeue {
+			backupLog.Info("Delaying requeue for sub-reconciler",
+				"reconciler", fmt.Sprintf("%T", subReconciler),
+				"message", req.message,
+				"delayedRequeueDuration", delayedRequeueDuration.String(),
+				"error", req.curError)
+			if delayedRequeueDuration < req.delay {
+				delayedRequeueDuration = req.delay
+			}
+
+			delayedRequeue = true
+			continue
+		}
+
 		return processRequeue(req, subReconciler, backup, r.Recorder, backupLog)
 	}
 
-	if backup.Status.Generations.Reconciled < originalGeneration {
-		backupLog.Info("Backup was not fully reconciled by reconciliation process")
-		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+	if backup.Status.Generations.Reconciled < originalGeneration || delayedRequeue {
+		backupLog.Info("Backup was not fully reconciled by reconciliation process",
+			"status",
+			backup.Status.Generations,
+			"CurrentGeneration",
+			backup.Status.Generations.Reconciled,
+			"OriginalGeneration",
+			originalGeneration,
+			"DelayedRequeue",
+			delayedRequeueDuration.String())
+
+		if delayedRequeueDuration == time.Duration(0) {
+			delayedRequeueDuration = 5 * time.Second
+		}
+
+		return ctrl.Result{RequeueAfter: delayedRequeueDuration}, nil
 	}
 
 	backupLog.Info("Reconciliation complete")
@@ -142,7 +210,7 @@ func (r *FoundationDBBackupReconciler) adminClientForBackup(
 	cluster := &fdbv1beta2.FoundationDBCluster{}
 	err := r.Get(
 		ctx,
-		types.NamespacedName{Namespace: backup.ObjectMeta.Namespace, Name: backup.Spec.ClusterName},
+		types.NamespacedName{Namespace: backup.Namespace, Name: backup.Spec.ClusterName},
 		cluster,
 	)
 	if err != nil {
@@ -165,13 +233,6 @@ func (r *FoundationDBBackupReconciler) SetupWithManager(
 	maxConcurrentReconciles int,
 	selector metav1.LabelSelector,
 ) error {
-	err := mgr.GetFieldIndexer().
-		IndexField(context.Background(), &appsv1.Deployment{}, "metadata.name", func(o client.Object) []string {
-			return []string{o.(*appsv1.Deployment).Name}
-		})
-	if err != nil {
-		return err
-	}
 	labelSelectorPredicate, err := predicate.LabelSelectorPredicate(selector)
 	if err != nil {
 		return err
@@ -227,15 +288,11 @@ func (r *FoundationDBBackupReconciler) updateOrApply(
 		// support for server side apply which should be enough for the status use case. The controller runtime added
 		// support for typed ApplyConfiguration, we could transition this setup to make use of the typed ApplyConfiguration.
 		patch := &fdbv1beta2.FoundationDBBackup{
-			TypeMeta: metav1.TypeMeta{
-				Kind:       backup.Kind,
-				APIVersion: backup.APIVersion,
-			},
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      backup.Name,
-				Namespace: backup.Namespace,
-			},
-			Status: backup.Status,
+			Kind:       backup.Kind,
+			APIVersion: backup.APIVersion,
+			Name:       backup.Name,
+			Namespace:  backup.Namespace,
+			Status:     backup.Status,
 		}
 
 		return applyResource(ctx, r, patch)
@@ -295,7 +352,7 @@ func (r *FoundationDBBackupReconciler) updateFinalizerIfNeeded(ctx context.Conte
 			return err
 		}
 
-		backupStatus, err := adminClient.GetBackupStatus()
+		backupStatus, err := adminClient.GetBackupStatus(backup)
 		if err != nil {
 			return err
 		}
@@ -326,7 +383,7 @@ func (r *FoundationDBBackupReconciler) updateFinalizerIfNeeded(ctx context.Conte
 		// complicated unless we get a good signal from the fdbbackup command if the data is deleted.
 		err = adminClient.DeleteBackup(backup)
 		if err != nil {
-			if internal.IsBackupNotfound(err) {
+			if errors.IsBackupNotfound(err) {
 				if controllerutil.RemoveFinalizer(
 					backup,
 					fdbv1beta2.FoundationDBBackupFinalizerName,
